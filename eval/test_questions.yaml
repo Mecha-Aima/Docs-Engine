@@ -1,0 +1,107 @@
+# Hand-written cross-region test question set  —  DOC-27
+# ==========================================================
+# Purpose: empirically validate retrieval quality BEFORE calling
+# the retrieval layer "done". Run these questions through
+# KnowledgeSearcher.search() (retrieval/search.py) and check that
+# the top-ranked results are correct.
+#
+# This is a human-evaluated eval set, NOT a pytest test suite.
+# Pass/fail is human judgement, not assertion code.
+# That's why it lives in eval/ rather than tests/.
+#
+# Format per question:
+#   id          — unique identifier (for tracking across runs)
+#   query       — the natural-language question as a user would ask it
+#   region      — which region's perspective the query comes from
+#   expected_answer_region — which region actually has the answer
+#   type        — "in_region" | "cross_region" | "negative"
+#   notes       — anything a reviewer needs to know
+#
+# Phase 3 goal (implementation plan §9):
+#   All cross_region questions must surface results from the right
+#   region with is_cross_region=True in the top 3 results.
+#   Negative questions must return found=False (not hallucinate).
+#
+# Add more questions as real documents are ingested — the set below
+# is a template. Replace placeholder text with real feature names from
+# actual documents once Phase 1 ingestion is complete.
+# ==========================================================
+
+questions:
+  # --- In-region questions (should find answer in the queried region) --------
+  - id: Q001
+    query: "What are the sensor threshold specifications for obstacle detection?"
+    region: AU
+    expected_answer_region: AU
+    type: in_region
+    notes: >
+      Should return AU GL doc, table with sensor thresholds. Tests that
+      table-type segments are correctly ingested and retrievable.
+
+  - id: Q002
+    query: "What is the process for post-launch feature certification?"
+    region: UK
+    expected_answer_region: UK
+    type: in_region
+    notes: >
+      Should return UK AGL doc. Tests that AGL lifecycle_stage filter works.
+
+  # --- Cross-region questions (THE key use case) ----------------------------
+  - id: Q003
+    query: "Can the system detect vehicles approaching from the side?"
+    region: MY
+    expected_answer_region: AU
+    type: cross_region
+    notes: >
+      The canonical example from the implementation plan §1.
+      MY has no direct documentation; AU has the full spec.
+      check_feature_exists() should return found=True,
+      in_requested_region=False, cross_region_note pointing to AU.
+      Replace "vehicles approaching from the side" with the real feature
+      name once AU documents are ingested.
+
+  - id: Q004
+    query: "Is proximity-based collision avoidance available in our product?"
+    region: IN
+    expected_answer_region: AU
+    type: cross_region
+    notes: >
+      Tests semantic (paraphrase) retrieval across regions.
+      "proximity-based collision avoidance" may not literally appear
+      in AU docs — semantic search must bridge the vocabulary gap.
+      See implementation plan §6 (why semantic fallback matters).
+
+  - id: Q005
+    query: "What changed in the sensor specification after go-live?"
+    region: AU
+    expected_answer_region: AU
+    type: in_region
+    notes: >
+      Tests GL→AGL temporal supersession: should surface the AGL fact
+      as the current truth, with the GL fact visible as historical context.
+      Validates DOC-20 (temporal policy) is working correctly.
+
+  # --- Negative questions (system should NOT hallucinate) -------------------
+  - id: Q006
+    query: "What is the battery replacement schedule for sensor modules?"
+    region: MY
+    expected_answer_region: null
+    type: negative
+    notes: >
+      This topic should not exist in any region's documentation.
+      Expected: found=False across all regions.
+      If ANY result is returned, investigate whether it's a false positive
+      from semantic search being too broad.
+
+  # --- ID/code-based queries (tests lexical search, NOT semantic) -----------
+  - id: Q007
+    query: "DOC-SENSOR-AU-2024-GL-v2"          # replace with a real doc ID
+    region: AU
+    expected_answer_region: AU
+    type: in_region
+    notes: >
+      Tests BM25/lexical search on document codes and IDs.
+      The implementation plan warns that LLMs are weak on alphanumeric codes
+      (§10, Known Risks). This question validates that lexical search
+      (not semantic) handles it correctly. If this fails, the lexical
+      weight in retrieval/tuning/weights.yaml needs to increase.
