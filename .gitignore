@@ -51,3 +51,8 @@ eval/extraction_spike/*.ipynb
 
 # Local sample data testing
 data/
+
+# Environment Variables & Virtual Envs
+.env
+.venv/
+venv/
