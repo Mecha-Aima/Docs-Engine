@@ -132,7 +132,30 @@ async def main() -> None:
         print("Dry run complete. No LLM calls made, nothing written.")
         return
 
+    import os
+    from knowledge_engine.config import get_settings
+    settings = get_settings()
+    
+    # Fix: Prevent Graphiti's default OpenAIClient from crashing during get_graphiti_client()
+    os.environ.setdefault("OPENAI_API_KEY", settings.llm_api_key or "dummy_key")
+    if settings.llm_provider == "openrouter":
+        os.environ["OPENAI_BASE_URL"] = "https://openrouter.ai/api/v1"
+        
     graphiti = get_graphiti_client()
+    
+    # Inject the right LLM client based on provider
+    from graphiti_core.llm_client.config import LLMConfig
+    if settings.llm_provider == "openrouter":
+        from graphiti_core.llm_client.openai_client import OpenAIClient
+        llm_config = LLMConfig(model=settings.llm_model)
+        graphiti.llm_client = OpenAIClient(config=llm_config)
+    elif settings.llm_provider == "groq":
+        # We can use the OpenAIClient pointed at Groq's OpenAI-compatible endpoint
+        from graphiti_core.llm_client.openai_client import OpenAIClient
+        os.environ["OPENAI_BASE_URL"] = "https://api.groq.com/openai/v1"
+        llm_config = LLMConfig(model=settings.llm_model)
+        graphiti.llm_client = OpenAIClient(config=llm_config)
+
     await graphiti.build_indices_and_constraints()
     print("Indices ready. Adding episodes (each one costs an extraction call)...\n")
 

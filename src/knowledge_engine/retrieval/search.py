@@ -66,15 +66,13 @@ class SearchResult:
     Returned by KnowledgeSearcher.search() and consumed by mcp/tools/.
     """
 
-    # TODO (DOC-24): Define fields — at minimum:
-    #   text: str               — the extracted fact or entity description
-    #   source_document_id: str
-    #   region: str             — the group_id this came from
-    #   lifecycle_stage: str    — "GL" or "AGL"
-    #   page_range: tuple[int, int] | None
-    #   relevance_score: float
-    #   is_cross_region: bool   — True if region != the requested region
-    pass
+    text: str
+    source_document_id: str
+    region: str
+    lifecycle_stage: str
+    page_range: tuple[int, int] | None
+    relevance_score: float
+    is_cross_region: bool
 
 
 class KnowledgeSearcher:
@@ -84,8 +82,113 @@ class KnowledgeSearcher:
     Inject the Graphiti client from config.py.
     """
 
-    # TODO (DOC-24): implement __init__(self, graphiti_client, weight_config, hop_limit)
-    # TODO (DOC-24): implement search(query, region) → list[SearchResult]
-    #   Remember: if no in-region results, auto re-query cross-region and
-    #   mark results with is_cross_region=True
-    pass
+    def __init__(self, graphiti_client, weight_config=None, hop_limit=1):
+        self.graphiti_client = graphiti_client
+        
+        if weight_config is None:
+            from knowledge_engine.retrieval.tuning import load_weights
+            self.weight_config = load_weights()
+        else:
+            self.weight_config = weight_config
+            
+        self.hop_limit = hop_limit
+
+        from knowledge_engine.graph.resolution import AliasRegistry
+        self.alias_registry = AliasRegistry.load_from_yaml()
+
+    def _expand_lexical_query(self, query: str) -> str:
+        """Expand the query with canonical names for any recognized aliases."""
+        expanded = query
+        query_lower = query.lower()
+        for alias, canonical in self.alias_registry.aliases.items():
+            if alias.lower() in query_lower:
+                expanded += f" {canonical}"
+        return expanded
+
+    async def search(self, query: str, region: str | None = None) -> list[SearchResult]:
+        from knowledge_engine.config import get_settings
+        import asyncio
+        from graphiti_core.search.search_config import (
+            SearchConfig, EdgeSearchConfig, NodeSearchConfig,
+            EpisodeSearchConfig, CommunitySearchConfig,
+            EdgeSearchMethod, NodeSearchMethod, CommunitySearchMethod,
+            EpisodeSearchMethod
+        )
+        
+        settings = get_settings()
+        known_regions = settings.known_regions
+        target_group_ids = [region] if region else list(known_regions)
+        is_cross_region = False
+
+        lexical_config = SearchConfig(
+            edge_config=EdgeSearchConfig(search_methods=[EdgeSearchMethod.bm25]),
+            node_config=NodeSearchConfig(search_methods=[NodeSearchMethod.bm25]),
+            episode_config=EpisodeSearchConfig(search_methods=[EpisodeSearchMethod.bm25]),
+            community_config=CommunitySearchConfig(search_methods=[CommunitySearchMethod.bm25])
+        )
+
+        semantic_config = SearchConfig(
+            edge_config=EdgeSearchConfig(search_methods=[EdgeSearchMethod.cosine_similarity]),
+            node_config=NodeSearchConfig(search_methods=[NodeSearchMethod.cosine_similarity]),
+            episode_config=EpisodeSearchConfig(search_methods=[EpisodeSearchMethod.bm25]), # Fallback
+            community_config=CommunitySearchConfig(search_methods=[CommunitySearchMethod.cosine_similarity])
+        )
+
+        async def _execute_dual_search(g_ids):
+            lexical_query = self._expand_lexical_query(query)
+            return await asyncio.gather(
+                self.graphiti_client.search_(query=lexical_query, group_ids=g_ids, config=lexical_config),
+                self.graphiti_client.search_(query=query, group_ids=g_ids, config=semantic_config)
+            )
+
+        lexical_res, semantic_res = await _execute_dual_search(target_group_ids)
+
+        if not lexical_res.edges and not semantic_res.edges and region:
+            target_group_ids = list(known_regions)
+            lexical_res, semantic_res = await _execute_dual_search(target_group_ids)
+            is_cross_region = True
+
+        # Blend edge scores
+        # We index edges by UUID to combine scores
+        edge_scores = {}
+        edge_objects = {}
+
+        def _process_results(results, weight):
+            for i, edge in enumerate(results.edges):
+                score = results.edge_reranker_scores[i] if i < len(results.edge_reranker_scores) else 0.0
+                if edge.uuid not in edge_scores:
+                    edge_scores[edge.uuid] = 0.0
+                    edge_objects[edge.uuid] = edge
+                edge_scores[edge.uuid] += score * weight
+
+        _process_results(lexical_res, self.weight_config.lexical_weight)
+        _process_results(semantic_res, self.weight_config.semantic_weight)
+
+        # Sort combined edges by final blended score descending
+        sorted_uuids = sorted(edge_scores.keys(), key=lambda k: edge_scores[k], reverse=True)
+
+        out = []
+        for uuid in sorted_uuids:
+            edge = edge_objects[uuid]
+            score = edge_scores[uuid]
+            
+            attributes = getattr(edge, "attributes", {}) or {}
+            source_document_id = attributes.get("source_document_id", "unknown-document")
+            lifecycle_stage = attributes.get("lifecycle_stage", "unknown")
+            page_range = attributes.get("page_range", None)
+            
+            text = getattr(edge, "fact", getattr(edge, "name", "unknown fact"))
+
+            out.append(
+                SearchResult(
+                    text=text,
+                    source_document_id=source_document_id,
+                    region=edge.group_id,
+                    lifecycle_stage=lifecycle_stage,
+                    page_range=page_range,
+                    relevance_score=score,
+                    is_cross_region=is_cross_region,
+                )
+            )
+
+        return out

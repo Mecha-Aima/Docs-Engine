@@ -1,0 +1,3 @@
+# Default weights — adjust based on eval/test_questions.yaml results
+lexical_weight: 0.5   # BM25 / full-text weight
+semantic_weight: 0.5   # embedding similarity weight

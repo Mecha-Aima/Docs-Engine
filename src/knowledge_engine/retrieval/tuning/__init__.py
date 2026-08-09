@@ -46,3 +46,32 @@ Key references
 - Implementation plan §9 Phase 3 (retrieval tuning + test question set)
 - DOC-25 acceptance criteria
 """
+
+import yaml
+from pathlib import Path
+from dataclasses import dataclass
+
+@dataclass
+class WeightConfig:
+    lexical_weight: float
+    semantic_weight: float
+
+    def __post_init__(self):
+        if not (0.0 <= self.lexical_weight <= 1.0):
+            raise ValueError("lexical_weight must be between 0.0 and 1.0")
+        if not (0.0 <= self.semantic_weight <= 1.0):
+            raise ValueError("semantic_weight must be between 0.0 and 1.0")
+        if abs((self.lexical_weight + self.semantic_weight) - 1.0) > 1e-6:
+            raise ValueError(f"Weights must sum to 1.0 (got {self.lexical_weight + self.semantic_weight})")
+
+def load_weights(path: Path | None = None) -> WeightConfig:
+    if path is None:
+        path = Path(__file__).parent / "weights.yaml"
+    
+    with open(path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    
+    return WeightConfig(
+        lexical_weight=float(data.get("lexical_weight", 0.5)),
+        semantic_weight=float(data.get("semantic_weight", 0.5)),
+    )
