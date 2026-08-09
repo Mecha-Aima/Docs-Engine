@@ -49,4 +49,5 @@ htmlcov/
 # Jupyter notebooks in spike area (optional — comment out to track .ipynb)
 eval/extraction_spike/*.ipynb
 
-.cache/
+# Local sample data testing
+data/
