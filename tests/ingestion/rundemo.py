@@ -1,7 +1,7 @@
 import os
 import tempfile
 from pathlib import Path
-from src.knowledge_engine.ingestion.manifest import scan_and_generate_manifest
+from knowledge_engine.ingestion.manifest import scan_and_generate_manifest
 
 def run_test_on_random_data():
     # 1. Create a temporary folder structure simulating landing data

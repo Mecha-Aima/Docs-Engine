@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import List, Literal, Union
 from pydantic import BaseModel, Field, field_validator
-from src.knowledge_engine.ingestion.metadata import GraphitiMetadata
+from knowledge_engine.ingestion.metadata import GraphitiMetadata
 
 VALID_REGIONS = {"US", "UK", "MY", "AU"}
 VALID_STAGES = {"GL", "AGL"}

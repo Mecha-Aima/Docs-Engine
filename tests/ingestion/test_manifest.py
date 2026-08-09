@@ -1,7 +1,7 @@
 import json
 import pytest
 from pathlib import Path
-from src.knowledge_engine.ingestion.manifest import (
+from knowledge_engine.ingestion.manifest import (
     ManifestEntry,
     scan_and_generate_manifest,
     calculate_sha256
