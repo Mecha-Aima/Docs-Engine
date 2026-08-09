@@ -57,7 +57,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
 
@@ -356,7 +356,8 @@ async def seed(graphiti: Graphiti, region: str) -> int:
 
 def load_questions() -> list[dict[str, Any]]:
     """Load test questions from the DOC-27 YAML file."""
-    return yaml.safe_load(QUESTIONS_PATH.read_text(encoding="utf-8"))["questions"]
+    raw = yaml.safe_load(QUESTIONS_PATH.read_text(encoding="utf-8"))
+    return cast(list[dict[str, Any]], raw["questions"])
 
 
 # ---------------------------------------------------------------------------
