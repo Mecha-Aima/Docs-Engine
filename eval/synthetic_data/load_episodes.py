@@ -90,6 +90,14 @@ async def main() -> None:
     parser.add_argument("--source", action="append", type=Path, dest="sources")
     parser.add_argument("--region", help="load only this region code, e.g. AU")
     parser.add_argument("--dry-run", action="store_true", help="print, do not send")
+    parser.add_argument(
+        "--openrouter",
+        action="store_true",
+        help=(
+            "run extraction + embeddings on OpenRouter free models instead of "
+            "the OpenAI defaults config.py falls back to (needs LLM_API_KEY)"
+        ),
+    )
     args = parser.parse_args()
 
     sources = args.sources or DEFAULT_SOURCES
@@ -132,7 +140,16 @@ async def main() -> None:
         print("Dry run complete. No LLM calls made, nothing written.")
         return
 
-    graphiti = get_graphiti_client()
+    if args.openrouter:
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from openrouter_client import build_openrouter_graphiti
+
+        graphiti = build_openrouter_graphiti()
+        print("Using OpenRouter free models (extraction + embeddings).")
+    else:
+        graphiti = get_graphiti_client()
     await graphiti.build_indices_and_constraints()
     print("Indices ready. Adding episodes (each one costs an extraction call)...\n")
 
