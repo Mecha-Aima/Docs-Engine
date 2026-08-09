@@ -83,51 +83,75 @@ Key references
 """
 
 from functools import lru_cache
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 # ---------------------------------------------------------------------------
-# TODO (DOC-32): Implement Settings using pydantic-settings BaseSettings
-# ---------------------------------------------------------------------------
-# from pydantic_settings import BaseSettings, SettingsConfigDict
-#
-# class Settings(BaseSettings):
-#     model_config = SettingsConfigDict(
-#         env_file=".env",
-#         env_file_encoding="utf-8",
-#         extra="ignore",
-#     )
-#
-#     # LLM Provider Configuration
-#     llm_provider: str = "openrouter"   # openrouter | nvidia_nim | groq | anthropic | openai | deepseek | gemini
-#     llm_api_key: str = ""
-#     llm_model: str = "gpt-4o-mini"     # default model for general tasks
-#
-#     # Embeddings Configuration
-#     embedding_provider: str = "openai" # openai | voyage
-#     embedding_api_key: str = ""
-#     embedding_model: str = "text-embedding-3-small"
-#
-#     # Graph DB Configuration (FalkorDB / Neo4j)
-#     graph_backend: str = "falkordb"    # falkordb | neo4j
-#     falkordb_host: str = "localhost"
-#     falkordb_port: int = 6379
-#     neo4j_uri: str = "bolt://localhost:7687"
-#     neo4j_user: str = "neo4j"
-#     neo4j_password: str = "changeme"
-#
-#     # Known regions
-#     known_regions: list[str] = ["AU", "MY", "UK", "IN"]
-#
-#     # Governance
-#     governance_log_path: str = "eval/governance_log.jsonl"
+class Settings(BaseSettings):
+    """Runtime configuration shared by graph, ingestion, retrieval, and MCP."""
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", "infra/.env.example"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    llm_provider: str = "openrouter"
+    llm_api_key: str = ""
+    llm_model: str = "gpt-4o-mini"
+    llm_batch_mode: bool = True
+
+    embedding_provider: str = "openai"
+    embedding_api_key: str = ""
+    embedding_model: str = "text-embedding-3-small"
+
+    graph_backend: Literal["falkordb", "neo4j"] = "falkordb"
+    falkordb_host: str = "localhost"
+    falkordb_port: int = 6379
+    falkordb_database: str = "default_db"
+    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = "changeme"
+    neo4j_database: str = "neo4j"
+
+    known_regions: str | list[str] = Field(
+        default_factory=lambda: [
+            "AU",
+            "MY",
+            "UK",
+            "IN",
+            "US",
+            "EU",
+            "NA",
+            "OC",
+            "GLOBAL",
+            "NORTH_AMERICA",
+            "EUROPE",
+            "OCEANIA",
+        ]
+    )
+
+    governance_log_path: str = "eval/governance_log.jsonl"
+    merge_review_queue_path: str = "eval/merge_review_queue.jsonl"
+
+    @field_validator("known_regions", mode="before")
+    @classmethod
+    def _parse_known_regions(cls, value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [part.strip().upper() for part in value.split(",") if part.strip()]
+        if isinstance(value, list | tuple):
+            return [str(part).strip().upper() for part in value if str(part).strip()]
+        return ["AU", "MY", "UK", "IN", "US", "EU", "NA", "OC", "GLOBAL"]
 # ---------------------------------------------------------------------------
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Any:
     """Return the singleton Settings instance."""
-    # TODO (DOC-32): return Settings()
-    raise NotImplementedError
+    return Settings()
 
 
 @lru_cache(maxsize=1)
@@ -137,14 +161,24 @@ def get_graphiti_client() -> Any:
 
     Called by: ingestion/pipeline.py, mcp/server.py, retrieval/search.py
     """
-    # TODO (DOC-16): implement
-    # from graphiti_core import Graphiti
-    # from graphiti_core.llm_client.anthropic_client import AnthropicClient  # example
-    # settings = get_settings()
-    # llm = AnthropicClient(config=LLMConfig(model=settings.llm_model),
-    #                        api_key=settings.llm_api_key)
-    # return Graphiti(uri=..., user=..., password=..., llm_client=llm)
-    raise NotImplementedError
+    from graphiti_core import Graphiti
+
+    settings = get_settings()
+    if settings.graph_backend == "falkordb":
+        from graphiti_core.driver.falkordb_driver import FalkorDriver
+
+        driver = FalkorDriver(
+            host=settings.falkordb_host,
+            port=settings.falkordb_port,
+            database=settings.falkordb_database,
+        )
+        return Graphiti(graph_driver=driver)
+
+    return Graphiti(
+        uri=settings.neo4j_uri,
+        user=settings.neo4j_user,
+        password=settings.neo4j_password,
+    )
 
 
 @lru_cache(maxsize=1)
@@ -155,6 +189,19 @@ def get_llm_client() -> Any:
 
     Called by: ingestion/blurbs/__init__.py
     """
-    # TODO (DOC-32): implement — return anthropic.Anthropic() or openai.OpenAI()
-    # based on settings.llm_provider
-    raise NotImplementedError
+    settings = get_settings()
+    if settings.llm_provider == "anthropic":
+        from anthropic import AsyncAnthropic
+
+        return AsyncAnthropic(api_key=settings.llm_api_key or None)
+
+    from openai import AsyncOpenAI
+
+    base_urls = {
+        "openrouter": "https://openrouter.ai/api/v1",
+        "deepseek": "https://api.deepseek.com",
+    }
+    return AsyncOpenAI(
+        api_key=settings.llm_api_key or "missing-api-key",
+        base_url=base_urls.get(settings.llm_provider),
+    )

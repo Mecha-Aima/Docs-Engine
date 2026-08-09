@@ -1,0 +1,23 @@
+{
+  "id": "au-gl-obstacle-detection",
+  "segment": {
+    "segment_id": "section-4-2",
+    "text": "The AU go-live specification defines side approach obstacle detection for the Mobility Platform. The proximity sensor capability detects vehicles approaching from the left or right side and warns the driver.",
+    "content_type": "paragraph",
+    "section_path": "Chapter 4 > Section 4.2",
+    "page_range": [12, 13]
+  },
+  "contextual_blurb": "This section is from the AU GL specification describing side approach obstacle detection before launch.",
+  "metadata": {
+    "source_document_id": "DOC-SENSOR-AU-2024-GL",
+    "source_filename": "au_gl_obstacle_detection.md",
+    "region": "AU",
+    "lifecycle_stage": "GL",
+    "section_path": "Chapter 4 > Section 4.2",
+    "page_range": [12, 13],
+    "content_type": "paragraph"
+  },
+  "reference_time": "2024-03-01T00:00:00",
+  "expected_entities": ["Product", "Capability", "Document"],
+  "expected_edges": ["Implements", "MentionedIn"]
+}

@@ -1,75 +1,48 @@
-"""
-graph/schema/  —  DOC-17, DOC-18
-===================================
-Entity type definitions and edge type definitions that Graphiti will
-enforce during open extraction. This is the vocabulary Graphiti uses when
-it runs LLM extraction — if a type is listed here, the LLM is guided to
-use it; types it surfaces that are NOT here get caught by governance.py.
+"""Schema helpers passed to Graphiti during episode ingestion."""
 
-Owner: teammate assigned to DOC-17 (entity types) and DOC-18 (edge types).
-Epic:  Graph/Mapping (DOC-14 through DOC-22)
+from copy import copy
 
-What belongs here
------------------
-entities.py:
-  Define each entity type as a Pydantic BaseModel subclass (this is
-  Graphiti's expected format for custom entity types).
+from pydantic import BaseModel
 
-  The 8 starting entity types from the implementation plan §5.1 are:
-    - Organization
-    - Product
-    - Capability
-    - Process
-    - Requirement
-    - Policy
-    - Document
-    - Event
+from knowledge_engine.graph.schema.edges import EDGE_TYPE_CLASSES
+from knowledge_engine.graph.schema.entities import ENTITY_TYPE_CLASSES
 
-  Each model should carry the domain-agnostic fields that are always
-  present (name, description, subtype) plus any type-specific fields.
-  DO NOT add automotive-specific field names — keep types generic so
-  the same schema works for fintech, manufacturing, etc.
+ENTITY_TYPES: dict[str, type[BaseModel]] = dict(ENTITY_TYPE_CLASSES)
+EDGE_TYPES: dict[str, type[BaseModel]] = dict(EDGE_TYPE_CLASSES)
 
-  Example pattern (do NOT copy-paste Graphiti internals blindly; check
-  the installed version's EntityType API):
+EDGE_TYPE_MAP: dict[tuple[str, str], list[str]] = {
+    ("Product", "Product"): ["PartOf", "DependsOn", "RelatedTo"],
+    ("Product", "Capability"): ["Implements", "DependsOn", "RelatedTo"],
+    ("Capability", "Product"): ["PartOf", "DependsOn", "RelatedTo"],
+    ("Capability", "Capability"): ["DependsOn", "RelatedTo"],
+    ("Process", "Capability"): ["Implements", "DependsOn", "RelatedTo"],
+    ("Process", "Requirement"): ["GovernedBy", "DependsOn", "RelatedTo"],
+    ("Capability", "Requirement"): ["GovernedBy", "DependsOn", "RelatedTo"],
+    ("Product", "Requirement"): ["GovernedBy", "DependsOn", "RelatedTo"],
+    ("Requirement", "Policy"): ["GovernedBy", "RelatedTo"],
+    ("Process", "Policy"): ["GovernedBy", "RelatedTo"],
+    ("Product", "Policy"): ["GovernedBy", "RelatedTo"],
+    ("Organization", "Product"): ["OwnedBy", "RelatedTo"],
+    ("Organization", "Process"): ["OwnedBy", "RelatedTo"],
+    ("Organization", "Document"): ["OwnedBy", "RelatedTo"],
+    ("Document", "Document"): ["Supersedes", "RelatedTo"],
+    ("Document", "Event"): ["MentionedIn", "RelatedTo"],
+    ("Event", "Document"): ["MentionedIn", "Supersedes", "RelatedTo"],
+    ("Entity", "Document"): ["MentionedIn", "RelatedTo"],
+    ("Entity", "Entity"): ["RelatedTo"],
+}
 
-      from pydantic import BaseModel, Field
-      from graphiti_core.nodes import EntityNode  # or equivalent
 
-      class Capability(BaseModel):
-          name: str
-          description: str
-          subtype: str | None = Field(
-              None,
-              description="Domain-specific sub-classification, e.g. "
-                          "'safety_feature' or 'financial_module'"
-          )
+def get_entity_types() -> dict[str, type[BaseModel]]:
+    """Return a shallow copy of the configured Graphiti entity types."""
+    return copy(ENTITY_TYPES)
 
-edges.py:
-  Define allowed edge/relationship types. Implementation plan §5.1 lists:
-    - PART_OF
-    - IMPLEMENTS
-    - DEPENDS_ON
-    - GOVERNED_BY
-    - OWNED_BY
-    - SUPERSEDES
-    - MENTIONED_IN
-    - RELATED_TO  ← intentional catch-all; must remain in schema
 
-  Check Graphiti's EdgeType or relation config API for the exact format.
+def get_edge_types() -> dict[str, type[BaseModel]]:
+    """Return a shallow copy of the configured Graphiti edge types."""
+    return copy(EDGE_TYPES)
 
-What does NOT belong here
---------------------------
-- Temporal conflict logic  → temporal.py
-- Cross-region resolution  → resolution.py
-- Type governance log      → governance.py
 
-Key references
---------------
-- Graphiti custom entity types guide:
-  https://help.getzep.com/graphiti (search "entity_types")
-- Graphiti recipe for custom types:
-  https://github.com/getzep/graphiti/tree/main/examples
-- Implementation plan §5.1, §5.2
-- DOC-17, DOC-18 acceptance criteria
-"""
+def get_edge_type_map() -> dict[tuple[str, str], list[str]]:
+    """Return a defensive copy of the configured Graphiti edge type map."""
+    return {key: list(value) for key, value in EDGE_TYPE_MAP.items()}

@@ -1,79 +1,92 @@
-"""
-graph/resolution.py  —  DOC-21
-================================
-Cross-region entity resolution: detects and merges graph nodes that
-represent the same real-world feature/entity despite using different
-names or phrasings across regional documents.
+"""Cross-region entity resolution helpers."""
 
-This is described in the implementation plan as "the hardest problem in
-this project" (§5.5) — do not underestimate the edge cases.
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 
-Owner: teammate assigned to DOC-21.
-Epic:  Graph/Mapping (DOC-14 through DOC-22)
-
-What belongs here
------------------
-- AliasRegistry: a curated dictionary mapping known synonyms to their
-  canonical entity name. Seeded manually from known regional naming
-  differences. Example:
-      "collision avoidance module" → "proximity_sensor_capability"
-      "obstacle detection system"  → "proximity_sensor_capability"
-  This should be loaded from a YAML or JSON file (not hard-coded in
-  Python) so non-engineers can add aliases without touching code.
-  Suggested path: graph/aliases.yaml
-
-- resolve_entity(candidate_name: str, entity_type: str) -> str | None
-    Returns the canonical entity name if a match is found in the alias
-    registry, or None to fall through to Graphiti's default semantic
-    similarity resolution.
-
-- merge_review_queue: a lightweight store (can be a plain JSON file
-  initially, upgradable to a DB table later) that logs candidate merges
-  below the confidence threshold for human review.
-  See also governance.py — the review queue there is for schema types;
-  this one is for entity identity merges.
-
-Resolution strategy (from implementation plan §5.5)
-----------------------------------------------------
-Priority order:
-  1. Exact alias match in AliasRegistry       → merge immediately
-  2. Graphiti's built-in semantic similarity  → merge if above threshold
-  3. Below threshold                          → log to merge_review_queue,
-                                                do NOT merge automatically
-                                                (false merges are worse than
-                                                missed merges for a
-                                                support-facing tool)
-
-Threshold calibration note:
-  The default semantic similarity threshold in Graphiti may be too
-  aggressive for cross-region entity resolution. Tune it on real
-  cross-region data during Phase 2 before relying on automatic merges.
-
-What does NOT belong here
---------------------------
-- GL/AGL temporal conflict handling → temporal.py
-- Schema type governance            → governance.py
-
-Key references
---------------
-- Implementation plan §5.5 (Cross-region entity resolution)
-- DOC-21 acceptance criteria
-"""
+DEFAULT_ALIAS_PATH = Path(__file__).with_name("aliases.yaml")
+DEFAULT_MERGE_REVIEW_QUEUE_PATH = Path("eval/merge_review_queue.jsonl")
 
 
-# ---------------------------------------------------------------------------
-# TODO (DOC-21): Implement AliasRegistry
-# ---------------------------------------------------------------------------
-# Load from graph/aliases.yaml (create that file too — start with an
-# empty YAML dict and add real aliases once you have real document names).
-# ---------------------------------------------------------------------------
+def normalize_alias(value: str) -> str:
+    """Normalize alias strings for deterministic case-insensitive lookup."""
+    return re.sub(r"\s+", " ", value.strip().casefold())
 
 
 class AliasRegistry:
     """Curated synonym → canonical name map for cross-region entity resolution."""
 
-    # TODO (DOC-21): implement load_from_yaml(), lookup(), add_alias()
-    pass
+    def __init__(self, aliases: dict[str, str] | None = None) -> None:
+        self.aliases: dict[str, str] = {
+            normalize_alias(alias): canonical for alias, canonical in (aliases or {}).items()
+        }
+
+    @classmethod
+    def load_from_yaml(cls, path: Path | str = DEFAULT_ALIAS_PATH) -> "AliasRegistry":
+        alias_path = Path(path)
+        if not alias_path.exists():
+            return cls()
+
+        try:
+            import yaml
+
+            raw = yaml.safe_load(alias_path.read_text(encoding="utf-8")) or {}
+            return cls(raw.get("aliases", raw) or {})
+        except ImportError:
+            return cls(_load_simple_alias_yaml(alias_path))
+
+    def lookup(self, candidate_name: str) -> str | None:
+        """Return a canonical entity name for a known alias."""
+        return self.aliases.get(normalize_alias(candidate_name))
+
+    def add_alias(self, alias: str, canonical_name: str) -> None:
+        """Add or update an alias in memory."""
+        self.aliases[normalize_alias(alias)] = canonical_name
+
+
+def _load_simple_alias_yaml(path: Path) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    in_aliases = False
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if line.strip() == "aliases: {}":
+            return {}
+        if line.strip() == "aliases:":
+            in_aliases = True
+            continue
+        if in_aliases and ":" in line:
+            key, value = line.split(":", 1)
+            aliases[key.strip().strip("\"'")] = value.strip().strip("\"'")
+    return aliases
+
+
+@dataclass
+class MergeReviewCandidate:
+    """An unresolved or low-confidence entity merge candidate."""
+
+    candidate_name: str
+    entity_type: str
+    proposed_canonical_name: str | None = None
+    confidence: float | None = None
+    reason: str | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+def log_merge_review_candidate(
+    candidate: MergeReviewCandidate,
+    path: Path | str = DEFAULT_MERGE_REVIEW_QUEUE_PATH,
+) -> None:
+    """Append a candidate entity merge to the review queue."""
+    queue_path = Path(path)
+    queue_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = asdict(candidate)
+    payload["created_at"] = candidate.created_at.isoformat()
+    with queue_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -81,11 +94,39 @@ class AliasRegistry:
 # ---------------------------------------------------------------------------
 
 
-def resolve_entity(candidate_name: str, entity_type: str) -> str | None:
+def resolve_entity(
+    candidate_name: str,
+    entity_type: str,
+    registry: AliasRegistry | None = None,
+    *,
+    proposed_canonical_name: str | None = None,
+    confidence: float | None = None,
+    confidence_threshold: float = 0.88,
+    review_queue_path: Path | str = DEFAULT_MERGE_REVIEW_QUEUE_PATH,
+) -> str | None:
     """
     Attempt to resolve a candidate entity name to a canonical name.
 
     Returns None if no confident match is found (do NOT merge automatically).
     """
-    # TODO (DOC-21): implement alias lookup → semantic fallback → None
-    raise NotImplementedError
+    active_registry = registry or AliasRegistry.load_from_yaml()
+    alias_match = active_registry.lookup(candidate_name)
+    if alias_match is not None:
+        return alias_match
+
+    if proposed_canonical_name and confidence is not None and confidence >= confidence_threshold:
+        return proposed_canonical_name
+
+    if proposed_canonical_name or confidence is not None:
+        log_merge_review_candidate(
+            MergeReviewCandidate(
+                candidate_name=candidate_name,
+                entity_type=entity_type,
+                proposed_canonical_name=proposed_canonical_name,
+                confidence=confidence,
+                reason="below confidence threshold or missing alias",
+            ),
+            review_queue_path,
+        )
+
+    return None
