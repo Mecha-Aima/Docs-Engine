@@ -32,6 +32,19 @@ def main(path: str):
     print("\n--- SEGMENTS ---")
     segments = LayoutSegmenter().segment(doc, doc_id="test-doc")
     print(f"Produced {len(segments)} segments")
+
+    from collections import Counter
+    counts = Counter(s.segment_type.value for s in segments)
+    print(f"By type: {dict(counts)}")
+
+    print("\n--- TABLES + FIGURES (with any linked captions) ---")
+    tf_segments = [s for s in segments if s.segment_type.value in ("table", "figure")]
+    print(f"Found {len(tf_segments)} table/figure segments")
+    for s in tf_segments[:10]:
+        print(f"  [{s.segment_type.value}] page={s.page_no} caption_ids={s.caption_ids}")
+        print(f"    content: {s.text[:100]!r}")
+
+    print("\n--- FIRST 15 SEGMENTS (unfiltered) ---")
     for s in segments[:15]:
         print(f"  [{s.segment_type.value}] page={s.page_no} caption_of={s.caption_of} text={s.text[:60]!r}")
 

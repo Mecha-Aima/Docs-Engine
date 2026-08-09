@@ -97,7 +97,7 @@ class LayoutSegmenter:
                 # Log these in real usage so nothing goes missing unnoticed.
                 continue
 
-            text = self._render_item_text(item, seg_type)
+            text = self._render_item_text(item, seg_type, doc)
             if not text:
                 continue
 
@@ -124,13 +124,18 @@ class LayoutSegmenter:
 
         return segments
 
-    def _render_item_text(self, item, seg_type: SegmentType) -> str:
+    def _render_item_text(self, item, seg_type: SegmentType, doc) -> str:
         if seg_type == SegmentType.TABLE:
             # keep the table intact as ONE unit — never split rows/cols apart.
             export = getattr(item, "export_to_markdown", None)
             if callable(export):
                 try:
-                    return export()
+                    return export(doc=doc)  # newer docling-core requires the parent doc
+                except TypeError:
+                    try:
+                        return export()  # older docling-core versions don't take doc
+                    except Exception:
+                        pass
                 except Exception:
                     pass
             return getattr(item, "text", "") or "[table]"
