@@ -95,20 +95,51 @@ async def add_document(
     raise NotImplementedError
 
 
-# ---------------------------------------------------------------------------
-# TODO (DOC-12): Implement idempotency check
-# ---------------------------------------------------------------------------
-# Before calling graphiti.add_episode(), check whether an episode with this
-# source_document_id already exists. If it does:
-#   - If the file mtime has not changed: skip silently and log.
-#   - If the file mtime HAS changed: invalidate old episodes and re-ingest.
-# This prevents duplicate nodes in the graph if the pipeline is re-run
-# (which will happen constantly during development).
-# ---------------------------------------------------------------------------
+import logging
+logger = logging.getLogger(__name__)
 
+async def check_document_idempotency(
+    graphiti_client, 
+    group_id: str,
+    source_path: str, 
+    current_file_hash: str
+) -> bool:
+    """
+    DOC-12: Idempotency Check
+    Checks whether a document has already been fully ingested into the graph DB.
+    - If the file hash matches perfectly, return True (skip ingestion silently).
+    - If the file hash differs, invalidates/deletes old episodes and returns False (re-ingest).
+    """
+    try:
+        # Query existing episodes stored under this specific region 
+        try:
+            region_episodes = await graphiti_client.get_episodes(group_id=group_id)
+        except AttributeError:
+            # Fallback if specific graphiti-client version uses different namespace
+            region_episodes = await graphiti_client.get_episodes_by_group_id(group_id=group_id)
+            
+        # Isolate episodes belonging exclusively to our target file
+        doc_episodes = [ep for ep in region_episodes if getattr(ep, 'source', None) == source_path]
+        
+        if not doc_episodes:
+            return False  # Never ingested before
+            
+        # Check integrity of the existing file_hash 
+        # (It natively sits natively inside the Graphiti element properties payload)
+        old_hash = getattr(doc_episodes[0], 'file_hash', None)
+        
+        if old_hash == current_file_hash:
+            logger.info(f"[Idempotency Guard] '{source_path}' already ingested perfectly. Skipping.")
+            return True
+            
+        logger.warning(f"[Idempotency Update] '{source_path}' hash differs! Purging {len(doc_episodes)} outdated episodes.")
+        
+        # Purge the outdated Graphiti nodes to ensure the new payload overwrites it cleanly
+        for legacy_ep in doc_episodes:
+            await graphiti_client.delete_episode(legacy_ep.name)
+            
+        return False
 
-async def _is_already_ingested(source_document_id: str) -> bool:
-    """Check Graphiti's episode store for an existing ingestion."""
-    # TODO (DOC-12): implement via graphiti_client.get_episodes_by_group_id()
-    # or similar; check Graphiti's API for the right query method.
-    raise NotImplementedError
+    except Exception as e:
+        logger.error(f"[Idempotency Exception] Connection check failed for '{source_path}': {e}. Defaulting to re-ingestion.")
+        return False

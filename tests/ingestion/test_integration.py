@@ -22,16 +22,17 @@ if env_path.exists():
 
 async def run_full_pipeline_test():
     print("=" * 60)
-    print("🚀 BOOTING UP MASTER INGESTION PIPELINE (DOC-7 + DOC-8 + DOC-9 + Metadata)")
+    print("🚀 BOOTING UP MASTER INGESTION PIPELINE")
     print("=" * 60)
     
     # Initialize all modules perfectly
+    # Turning OCR OFF completely bypasses the 20-minute PyTorch freeze!
     parser = DoclingParser(ocr_enabled=False)
     segmenter = LayoutSegmenter()
     blurb_generator = BlurbGenerator()
 
     # 1. Grab file
-    target_file = Path("data/Amazon's 2020 DEF 14A proxy statement (Notice of Annual Meeting of Shareholders).pdf")
+    target_file = Path("data/iOS & iPadOS 27 Beta 4 Release Notes _ Apple Developer Documentation.pdf")
     if not target_file.exists():
         print(f"Could not find {target_file}")
         return
@@ -54,13 +55,19 @@ async def run_full_pipeline_test():
     test_segments = segments[:3]  # just doing 3 chunks so we don't spam API
     blurbs_dict = await blurb_generator.generate_blurbs(test_segments, full_markdown_text)
     
-    # --- PHASE 4 (Final Metadata Assembly) ---
-    print("\n[4] Running Metadata builder to assemble the Graphiti payload...")
+    from knowledge_engine.ingestion.metadata import GraphitiMetadata
+    
+    test_meta = GraphitiMetadata(
+        group_id="NA",
+        lifecycle_stage="GL",
+        source_path=str(target_file.name),
+        file_hash="dummy_hash_for_test",
+        timestamp="2026-08-09T12:00:00Z"
+    )
+    
     episodes = build_episodes(
         test_segments, 
-        region="NA", 
-        gl_agl_stage=GLAGLStage.GL, 
-        source_doc="amazon_proxy_123", 
+        metadata=test_meta,
         blurbs_by_segment_id=blurbs_dict
     )
     

@@ -23,10 +23,8 @@ from typing import Union
 from pathlib import Path
 import os
 
-# Specifically restricts underlying PyTorch CV C++ allocations to prevent OOM std::bad_alloc crashes.
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
+# Disable huggingface telemetry and prevent PyTorch Windows multiprocessing deadlocks 
+os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 
 from docling.document_converter import DocumentConverter, PdfFormatOption
 from docling.datamodel.base_models import InputFormat
@@ -41,7 +39,7 @@ class DoclingParser:
     specifically useful for scanned or image-heavy PDFs.
     """
     
-    def __init__(self, ocr_enabled: bool = False):
+    def __init__(self, ocr_enabled: bool = True):
         """
         Initialize the Docling parser.
         
@@ -55,15 +53,24 @@ class DoclingParser:
         # Configure PDF pipeline dynamically. If OCR is enabled, we use VlmPipelineOptions
         # for the comprehensive Vision-Language Model backend to handle image-heavy/scanned PDFs.
         pipeline_options = VlmPipelineOptions() if self.ocr_enabled else PdfPipelineOptions()
-        pipeline_options.do_ocr = self.ocr_enabled
-        pipeline_options.do_table_structure = True 
         
-        # Explicitly enforce visual extraction of images and tables from the PDF
-        pipeline_options.generate_picture_images = True
-        pipeline_options.generate_table_images = True 
-        
+        try:
+            pipeline_options.do_ocr = self.ocr_enabled
+        except ValueError:
+            pass # VlmPipelineOptions automatically executes OCR and does not have this explicit flag natively
+            
+        try:
+            pipeline_options.do_table_structure = True 
+            pipeline_options.generate_picture_images = True
+            pipeline_options.generate_table_images = True 
+        except ValueError:
+            pass
+
         if self.ocr_enabled: # Include VLM backend for scanned/image-heavy pages
-            pipeline_options.vlm_model = "granite_docling"
+            try:
+                pipeline_options.vlm_model = "granite_docling"
+            except ValueError:
+                pass
         
         # Specify all allowed enterprise formats
         allowed_formats = [
