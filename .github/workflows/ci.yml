@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  lint:
+    name: Lint & type-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dev dependencies
+        run: uv sync --group dev
+
+      - name: Ruff lint
+        run: uv run ruff check src/ tests/
+
+      - name: Ruff format check
+        run: uv run ruff format --check src/ tests/
+
+      - name: MyPy type check
+        run: uv run mypy src/knowledge_engine
+
+  test-ingestion:
+    name: Tests — Ingestion
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Install only what the ingestion track needs — don't pull in FalkorDB
+      # drivers or heavy ML models unless we're on the ingestion test job.
+      - name: Install ingestion + dev deps
+        run: uv sync --extra ingestion --group dev
+
+      - name: Run ingestion tests
+        run: uv run pytest tests/ingestion/ -v
+
+  test-graph:
+    name: Tests — Graph
+    runs-on: ubuntu-latest
+    # TODO (DOC-16): once the docker-compose is finalised, spin up FalkorDB
+    # here with services: falkordb before running tests that need a live DB.
+    # For now, tests should use mocks/fixtures that don't require a real connection.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install graph + dev deps
+        run: uv sync --extra graph --group dev
+
+      - name: Run graph tests
+        run: uv run pytest tests/graph/ -v
+
+  test-retrieval:
+    name: Tests — Retrieval
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install graph + dev deps (retrieval uses Graphiti)
+        run: uv sync --extra graph --group dev
+
+      - name: Run retrieval tests
+        run: uv run pytest tests/retrieval/ -v
+
+  test-mcp:
+    name: Tests — MCP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install mcp + graph + dev deps
+        run: uv sync --extra mcp --extra graph --group dev
+
+      - name: Run MCP tests
+        run: uv run pytest tests/mcp/ -v

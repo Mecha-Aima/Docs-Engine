@@ -1,0 +1,38 @@
+# graph/aliases.yaml
+# ===================
+# Cross-region entity synonym → canonical name mapping.
+# Used by graph/resolution.py's AliasRegistry.
+#
+# HOW TO USE THIS FILE
+# --------------------
+# - Add entries here when you discover that two regions use different
+#   names for the same real-world feature, product, or process.
+# - The KEY is the regional variant (as it literally appears in documents).
+# - The VALUE is the canonical entity name that will be used in the graph.
+# - Canonical names should be snake_case identifiers.
+# - Non-engineers can edit this file without touching Python code.
+#
+# FORMAT:
+#   "variant phrase exactly as it appears in documents": canonical_entity_id
+#
+# EXAMPLE (fill in with real names once Phase 1 documents are ingested):
+#   "collision avoidance module": "proximity_sensor_capability"
+#   "obstacle detection system": "proximity_sensor_capability"
+#   "intersection proximity alert": "proximity_sensor_capability"
+#   "proximity-based collision avoidance": "proximity_sensor_capability"
+#
+# RULES:
+#   1. Only add an alias when you have confirmed it refers to the same
+#      real-world thing — do NOT guess. A wrong alias causes a false
+#      entity merge that is very hard to undo.
+#   2. Matching is case-insensitive (implemented in AliasRegistry.lookup()).
+#   3. If you're unsure, add a comment explaining the uncertainty.
+#   4. Keep entries sorted alphabetically for easy diffing in PRs.
+#
+# SEED (empty — populate after Phase 1 ingestion reveals real naming gaps):
+aliases: {}
+
+# TEMPLATE — uncomment and fill in as real naming differences are discovered:
+# aliases:
+#   "variant name from region A": canonical_entity_id
+#   "variant name from region B": canonical_entity_id

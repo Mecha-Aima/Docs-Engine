@@ -1,0 +1,52 @@
+services:
+  # ===========================================================================
+  # FalkorDB  —  primary graph backend (DOC-16)
+  # ===========================================================================
+  # FalkorDB is recommended over Neo4j for this project because:
+  #   - Native vector indexing out-of-the-box (no separate setup step)
+  #   - Lower query latency for bounded-traversal GraphRAG patterns
+  #   - Bolt-protocol compatible (easy swap to Neo4j if needed)
+  #
+  # IMPORTANT: The official Graphiti Docker image (zepai/graphiti-mcp)
+  # does NOT reliably support FalkorDB env vars as of mid-2026 (open GitHub
+  # issues #749, #1059, #1452, #1676). Run Graphiti as a local Python process
+  # (via `uv run python -m knowledge_engine.mcp.server`) pointing at this
+  # FalkorDB container, NOT via the official Graphiti Docker image.
+  # ===========================================================================
+  falkordb:
+    image: falkordb/falkordb:latest
+    container_name: knowledge-engine-falkordb
+    ports:
+      - "${FALKORDB_PORT:-6379}:6379"
+    volumes:
+      - falkordb_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6379", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ===========================================================================
+  # Neo4j Community Edition  —  fallback / alternative backend (DOC-16)
+  # ===========================================================================
+  # Uncomment this block and comment out the falkordb block above if you
+  # switch to Neo4j. Both use the same Graphiti configuration interface —
+  # change GRAPH_BACKEND=neo4j in your .env and update config.py accordingly.
+  #
+  # neo4j:
+  #   image: neo4j:5.26-community   # Use 5.x LTS; 6.x requires Java 21
+  #   container_name: knowledge-engine-neo4j
+  #   ports:
+  #     - "7474:7474"               # Browser UI
+  #     - "7687:7687"               # Bolt protocol
+  #   environment:
+  #     NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-changeme}"
+  #     NEO4J_PLUGINS: '["apoc"]'   # APOC needed by Graphiti for some queries
+  #   volumes:
+  #     - neo4j_data:/data
+  #   restart: unless-stopped
+
+volumes:
+  falkordb_data:
+  # neo4j_data:    # Uncomment if switching to Neo4j
