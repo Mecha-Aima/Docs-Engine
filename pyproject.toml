@@ -57,7 +57,15 @@ graph = [
     # Explicit pins for clarity and conflict-free resolution:
     "falkordb>=1.6.1",
     "neo4j>=6.2.0",       # DO NOT use the deprecated 'neo4j-driver' package
-    "redis>=8.1.0",       # Used by falkordb client; 8.x is fully compatible
+    # PINNED <8.1.0 deliberately. redis 8.1.0 added a `himport_registry` kwarg
+    # that redis.asyncio injects into the connection pool. falkordb's
+    # Is_Cluster() probe (falkordb/asyncio/cluster.py) copies the async pool's
+    # connection_kwargs into the SYNC redis.Redis(), which does not accept it:
+    #   TypeError: Redis.__init__() got an unexpected keyword argument 'himport_registry'
+    # This makes FalkorDriver() unconstructable, so nothing can reach the graph.
+    # 8.0.1 does not contain the kwarg. Raise this only after verifying
+    # FalkorDriver(host=..., port=...) constructs successfully.
+    "redis>=8.0.1,<8.1.0",  # Used by falkordb client
 ]
 
 # ---------------------------------------------------------------------------
