@@ -23,6 +23,7 @@ dependencies = [
     # LLM SDKs — both are core because which one is used is runtime config
     "anthropic>=0.121.0",
     "openai>=2.53.0",
+    "docling[vlm]>=2.118.1",
 ]
 
 [project.optional-dependencies]
