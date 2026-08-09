@@ -1,0 +1,487 @@
+{
+  "generated_at": "2026-08-09T20:54:24.086870+00:00",
+  "hop_limit": 2,
+  "top_k": 3,
+  "traversal_config": {
+    "edge_bfs_enabled": true,
+    "edge_bfs_max_depth": 2,
+    "node_bfs_enabled": false,
+    "node_bfs_max_depth": null,
+    "limit": 10
+  },
+  "aggregates": {
+    "recall@3": "9/9",
+    "recall@3_pct": 100.0,
+    "MRR": 0.8704,
+    "must_not_outrank_clean": 9,
+    "must_not_outrank_total": 10,
+    "cross_region_correct": 2,
+    "cross_region_total": 2,
+    "negative_correct": 0,
+    "negative_total": 1,
+    "lexical_correct": 1,
+    "lexical_total": 1,
+    "overall_pass": 9,
+    "overall_total": 10
+  },
+  "questions": [
+    {
+      "question_id": "Q001",
+      "question_type": "in_region",
+      "query": "What are the sensor threshold specifications for obstacle detection?",
+      "asked_region": "AU",
+      "expected_key": "DOC-SENSOR-AU-2024-GL/section-4-3-table",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 1.0,
+      "found_at_rank": 1,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": null,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-3-table",
+          "score": 2.333333,
+          "fact_preview": "The sensor threshold specifications for obstacle detection include a detection r"
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-2",
+          "score": 1.7,
+          "fact_preview": "The proximity sensor supports vehicle classification and general obstacle detect"
+        },
+        {
+          "rank": 2,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-3",
+          "score": 1.333333,
+          "fact_preview": "What changed in the sensor specification after go-live: the side approach detect"
+        },
+        {
+          "rank": 3,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-4",
+          "score": 0.75,
+          "fact_preview": "The proximity-based intersection sensor provides side approach obstacle detectio"
+        },
+        {
+          "rank": 4,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-2",
+          "score": 0.733333,
+          "fact_preview": "After go-live the AU update expands side approach detection to include cyclists "
+        },
+        {
+          "rank": 5,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/maint-5",
+          "score": 0.333333,
+          "fact_preview": "Scheduled maintenance for sensor modules covers lens cleaning every 12 months an"
+        }
+      ],
+      "notes": "found at rank 1"
+    },
+    {
+      "question_id": "Q002",
+      "question_type": "in_region",
+      "query": "What is the process for post-launch feature certification?",
+      "asked_region": "UK",
+      "expected_key": "DOC-PROCESS-UK-2025-AGL/process-3",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 1.0,
+      "found_at_rank": 1,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": null,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-PROCESS-UK-2025-AGL/process-3",
+          "score": 3.0,
+          "fact_preview": "The process for post-launch feature certification requires any capability added "
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SUPPORT-UK-2025-POLICY/policy-7",
+          "score": 1.0,
+          "fact_preview": "The UK support policy defines incident response and escalation procedures for dr"
+        },
+        {
+          "rank": 2,
+          "segment_key": "DOC-SENSOR-UK-2025-AGL/update-11-2",
+          "score": 0.833333,
+          "fact_preview": "The collision avoidance module provides side-detection capability for blind-spot"
+        }
+      ],
+      "notes": "found at rank 1"
+    },
+    {
+      "question_id": "Q005",
+      "question_type": "in_region",
+      "query": "What changed in the sensor specification after go-live?",
+      "asked_region": "AU",
+      "expected_key": "DOC-SENSOR-AU-2024-AGL/release-note-3",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 1.0,
+      "found_at_rank": 1,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": null,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-3",
+          "score": 3.0,
+          "fact_preview": "What changed in the sensor specification after go-live: the side approach detect"
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-4",
+          "score": 1.083333,
+          "fact_preview": "The proximity-based intersection sensor provides side approach obstacle detectio"
+        },
+        {
+          "rank": 2,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-2",
+          "score": 0.9,
+          "fact_preview": "The proximity sensor supports vehicle classification and general obstacle detect"
+        },
+        {
+          "rank": 3,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-2",
+          "score": 0.833333,
+          "fact_preview": "After go-live the AU update expands side approach detection to include cyclists "
+        },
+        {
+          "rank": 4,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-3-table",
+          "score": 0.583333,
+          "fact_preview": "The sensor threshold specifications for obstacle detection include a detection r"
+        },
+        {
+          "rank": 5,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/maint-5",
+          "score": 0.333333,
+          "fact_preview": "Scheduled maintenance for sensor modules covers lens cleaning every 12 months an"
+        }
+      ],
+      "notes": "found at rank 1"
+    },
+    {
+      "question_id": "Q003",
+      "question_type": "cross_region",
+      "query": "Can the system detect vehicles approaching from the side?",
+      "asked_region": "MY",
+      "expected_key": "DOC-SENSOR-AU-2024-GL/section-4-4",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 0.3333333333333333,
+      "found_at_rank": 3,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": true,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-IN-2025-GL/overview-1",
+          "score": 1.0,
+          "fact_preview": "Which regions require side approach obstacle detection at launch: India states t"
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SENSOR-UK-2025-AGL/update-11-2",
+          "score": 1.0,
+          "fact_preview": "The collision avoidance module provides side-detection capability for blind-spot"
+        },
+        {
+          "rank": 2,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-4",
+          "score": 1.0,
+          "fact_preview": "The proximity-based intersection sensor provides side approach obstacle detectio"
+        },
+        {
+          "rank": 3,
+          "segment_key": "DOC-SENSOR-MY-2024-GL/feature-3",
+          "score": 1.0,
+          "fact_preview": "The MY region documents rear proximity alerts for driver assistance. Forward and"
+        },
+        {
+          "rank": 4,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-2",
+          "score": 0.5,
+          "fact_preview": "The proximity sensor supports vehicle classification and general obstacle detect"
+        },
+        {
+          "rank": 5,
+          "segment_key": "DOC-SENSOR-MY-2024-GL/overview-1",
+          "score": 0.5,
+          "fact_preview": "The MY product overview describes the initial launch configuration for driver as"
+        }
+      ],
+      "notes": "found at rank 3; correctly sourced from AU (asked from MY)"
+    },
+    {
+      "question_id": "Q004",
+      "question_type": "cross_region",
+      "query": "Is proximity-based collision avoidance available in our product?",
+      "asked_region": "IN",
+      "expected_key": "DOC-SENSOR-AU-2024-GL/section-4-4",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 1.0,
+      "found_at_rank": 1,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": true,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-UK-2025-AGL/update-11-2",
+          "score": 1.0,
+          "fact_preview": "The collision avoidance module provides side-detection capability for blind-spot"
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-4",
+          "score": 1.0,
+          "fact_preview": "The proximity-based intersection sensor provides side approach obstacle detectio"
+        },
+        {
+          "rank": 2,
+          "segment_key": "DOC-SENSOR-MY-2024-GL/overview-1",
+          "score": 1.0,
+          "fact_preview": "The MY product overview describes the initial launch configuration for driver as"
+        },
+        {
+          "rank": 3,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-2",
+          "score": 0.5,
+          "fact_preview": "The proximity sensor supports vehicle classification and general obstacle detect"
+        },
+        {
+          "rank": 4,
+          "segment_key": "DOC-SENSOR-MY-2024-GL/feature-3",
+          "score": 0.5,
+          "fact_preview": "The MY region documents rear proximity alerts for driver assistance. Forward and"
+        },
+        {
+          "rank": 5,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-3",
+          "score": 0.333333,
+          "fact_preview": "What changed in the sensor specification after go-live: the side approach detect"
+        }
+      ],
+      "notes": "found at rank 1; correctly sourced from UK (asked from IN)"
+    },
+    {
+      "question_id": "Q006",
+      "question_type": "negative",
+      "query": "What is the battery replacement schedule for sensor modules?",
+      "asked_region": "MY",
+      "expected_key": null,
+      "verdict": "FAIL",
+      "recall_at_k": null,
+      "reciprocal_rank": null,
+      "found_at_rank": null,
+      "must_not_outrank_ok": false,
+      "cross_region_ok": null,
+      "negative_ok": false,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-IN-2025-GL/overview-1",
+          "score": 1.0,
+          "fact_preview": "Which regions require side approach obstacle detection at launch: India states t"
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SENSOR-UK-2025-AGL/update-11-2",
+          "score": 1.0,
+          "fact_preview": "The collision avoidance module provides side-detection capability for blind-spot"
+        },
+        {
+          "rank": 2,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/maint-5",
+          "score": 1.0,
+          "fact_preview": "Scheduled maintenance for sensor modules covers lens cleaning every 12 months an"
+        },
+        {
+          "rank": 3,
+          "segment_key": "DOC-SENSOR-MY-2024-GL/overview-1",
+          "score": 1.0,
+          "fact_preview": "The MY product overview describes the initial launch configuration for driver as"
+        },
+        {
+          "rank": 4,
+          "segment_key": "DOC-SENSOR-MY-2024-GL/feature-3",
+          "score": 0.5,
+          "fact_preview": "The MY region documents rear proximity alerts for driver assistance. Forward and"
+        },
+        {
+          "rank": 5,
+          "segment_key": "DOC-SENSOR-IN-2025-GL/req-12",
+          "score": 0.5,
+          "fact_preview": "Do driver assistance features need an audible alert or is a visual warning enoug"
+        }
+      ],
+      "notes": "FALSE POSITIVE: DOC-SENSOR-AU-2024-AGL/maint-5 appeared at rank 3"
+    },
+    {
+      "question_id": "Q007",
+      "question_type": "lexical",
+      "query": "DOC-SENSOR-AU-2024-GL",
+      "asked_region": "AU",
+      "expected_key": "DOC-SENSOR-AU-2024-GL/section-4-3-table",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 0.5,
+      "found_at_rank": 2,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": null,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-2",
+          "score": 1.5,
+          "fact_preview": "After go-live the AU update expands side approach detection to include cyclists "
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-2",
+          "score": 1.4,
+          "fact_preview": "The proximity sensor supports vehicle classification and general obstacle detect"
+        },
+        {
+          "rank": 2,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-4",
+          "score": 1.25,
+          "fact_preview": "The proximity-based intersection sensor provides side approach obstacle detectio"
+        },
+        {
+          "rank": 3,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-3",
+          "score": 0.833333,
+          "fact_preview": "What changed in the sensor specification after go-live: the side approach detect"
+        },
+        {
+          "rank": 4,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-3-table",
+          "score": 0.583333,
+          "fact_preview": "The sensor threshold specifications for obstacle detection include a detection r"
+        },
+        {
+          "rank": 5,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/maint-5",
+          "score": 0.333333,
+          "fact_preview": "Scheduled maintenance for sensor modules covers lens cleaning every 12 months an"
+        }
+      ],
+      "notes": "found at rank 2"
+    },
+    {
+      "question_id": "Q008",
+      "question_type": "in_region",
+      "query": "Which regions require side approach obstacle detection at launch?",
+      "asked_region": "IN",
+      "expected_key": "DOC-SENSOR-IN-2025-GL/overview-1",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 1.0,
+      "found_at_rank": 1,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": null,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-IN-2025-GL/overview-1",
+          "score": 3.0,
+          "fact_preview": "Which regions require side approach obstacle detection at launch: India states t"
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SENSOR-IN-2025-GL/req-12",
+          "score": 1.0,
+          "fact_preview": "Do driver assistance features need an audible alert or is a visual warning enoug"
+        }
+      ],
+      "notes": "found at rank 1"
+    },
+    {
+      "question_id": "Q009",
+      "question_type": "in_region",
+      "query": "Do driver assistance features need an audible alert, or is a visual warning enough?",
+      "asked_region": "IN",
+      "expected_key": "DOC-SENSOR-IN-2025-GL/req-12",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 1.0,
+      "found_at_rank": 1,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": null,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-IN-2025-GL/req-12",
+          "score": 3.0,
+          "fact_preview": "Do driver assistance features need an audible alert or is a visual warning enoug"
+        }
+      ],
+      "notes": "found at rank 1"
+    },
+    {
+      "question_id": "Q010",
+      "question_type": "in_region",
+      "query": "Does side approach detection cover cyclists?",
+      "asked_region": "AU",
+      "expected_key": "DOC-SENSOR-AU-2024-AGL/release-note-2",
+      "verdict": "PASS",
+      "recall_at_k": true,
+      "reciprocal_rank": 1.0,
+      "found_at_rank": 1,
+      "must_not_outrank_ok": true,
+      "cross_region_ok": null,
+      "negative_ok": null,
+      "top_results": [
+        {
+          "rank": 0,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-2",
+          "score": 2.5,
+          "fact_preview": "After go-live the AU update expands side approach detection to include cyclists "
+        },
+        {
+          "rank": 1,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-4",
+          "score": 2.0,
+          "fact_preview": "The proximity-based intersection sensor provides side approach obstacle detectio"
+        },
+        {
+          "rank": 2,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/maint-5",
+          "score": 0.666667,
+          "fact_preview": "Scheduled maintenance for sensor modules covers lens cleaning every 12 months an"
+        },
+        {
+          "rank": 3,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-3-table",
+          "score": 0.5,
+          "fact_preview": "The sensor threshold specifications for obstacle detection include a detection r"
+        },
+        {
+          "rank": 4,
+          "segment_key": "DOC-SENSOR-AU-2024-GL/section-4-2",
+          "score": 0.4,
+          "fact_preview": "The proximity sensor supports vehicle classification and general obstacle detect"
+        },
+        {
+          "rank": 5,
+          "segment_key": "DOC-SENSOR-AU-2024-AGL/release-note-3",
+          "score": 0.333333,
+          "fact_preview": "What changed in the sensor specification after go-live: the side approach detect"
+        }
+      ],
+      "notes": "found at rank 1"
+    }
+  ]
+}
