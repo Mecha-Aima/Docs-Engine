@@ -54,6 +54,10 @@ class Segment:
     caption_ids: list[str] = field(default_factory=list)  # this segment HAS these caption segment_ids
     footnote_refs: list[str] = field(default_factory=list)  # ids of footnotes this segment cites
 
+    # internal: the source Docling item this segment was built from (used for
+    # native caption resolution). Not part of the public API / equality.
+    _source_item: object = field(default=None, repr=False, compare=False)
+
 
 class LayoutSegmenter:
     """Splits a DoclingDocument into Segments along layout boundaries."""
@@ -112,12 +116,18 @@ class LayoutSegmenter:
                     level=level,
                     page_no=page_no,
                     order_index=order,
+                    _source_item=item,
                 )
             )
             order += 1
 
         # --- pass 2: link captions to the table/figure they describe ---
         self._link_captions(doc, segments)
+
+        # --- pass 2.5: merge Markdown-fragmented paragraphs (DOC-8 refinement) ---
+        # Docling's Markdown backend can split one logical sentence into several
+        # TextItems (one per inline-format run). Recombine them conservatively.
+        segments = self._merge_fragmented_paragraphs(segments)
 
         # --- pass 3: link footnote markers to the segments that cite them ---
         self._link_footnotes(doc, segments)
@@ -152,26 +162,119 @@ class LayoutSegmenter:
 
     def _link_captions(self, doc, segments: list[Segment]) -> None:
         """
-        Docling groups captions with their table/picture via a `.captions`
-        list of references on the TableItem/PictureItem. We use text-order
-        adjacency as a practical fallback if that reference isn't present.
+        Link captions to the table/figure they describe.
+
+        Two mechanisms, in priority order:
+          1. Docling's native `.captions` reference list on TableItem/PictureItem
+             (the authoritative source when present).
+          2. Text-adjacency fallback: a short paragraph immediately before/after
+             a table/figure that starts with a typical caption marker.
+
+        NOTE: Many real-world figures/tables are embedded images with NO caption
+        text at all. In that case caption_ids=[] is CORRECT, not a bug — there is
+        simply nothing to link.
         """
         by_order = {s.order_index: s for s in segments}
         table_and_figure_segs = [s for s in segments if s.segment_type in (SegmentType.TABLE, SegmentType.FIGURE)]
 
         for tf_seg in table_and_figure_segs:
-            # Fallback heuristic: a paragraph segment immediately before or
-            # after a table/figure, that is short (<200 chars) and starts
-            # with a typical caption marker, is almost certainly its caption.
+            # --- mechanism 1: Docling's native .captions reference list ---
+            if self._link_native_captions(doc, tf_seg, segments):
+                continue  # native captions found; don't fall back to adjacency
+
+            # --- mechanism 2: text-adjacency fallback ---
             for neighbor_idx in (tf_seg.order_index - 1, tf_seg.order_index + 1):
                 neighbor = by_order.get(neighbor_idx)
                 if neighbor and neighbor.segment_type == SegmentType.PARAGRAPH:
                     starts_like_caption = neighbor.text.strip().lower().startswith(
-                        ("figure", "table", "fig.", "tab.")
+                        ("figure", "table", "fig.", "tab.", "exhibit", "chart", "source:", "note:")
                     )
-                    if starts_like_caption and len(neighbor.text) < 200:
+                    if starts_like_caption and len(neighbor.text) < 300:
                         neighbor.caption_of = tf_seg.segment_id
                         tf_seg.caption_ids.append(neighbor.segment_id)
+
+    def _link_native_captions(self, doc, tf_seg: Segment, segments: list[Segment]) -> bool:
+        """Try Docling's native `.captions` reference list. Returns True if any linked."""
+        source_item = getattr(tf_seg, "_source_item", None)
+        if source_item is None:
+            return False
+        captions = getattr(source_item, "captions", None)
+        if not captions:
+            return False
+
+        linked = False
+        for cap_ref in captions:
+            cap_item = self._resolve_caption_item(doc, cap_ref)
+            if cap_item is None:
+                continue
+            cap_seg = self._find_segment_by_item(segments, cap_item)
+            if cap_seg is not None:
+                cap_seg.caption_of = tf_seg.segment_id
+                tf_seg.caption_ids.append(cap_seg.segment_id)
+                linked = True
+        return linked
+
+    def _resolve_caption_item(self, doc, cap_ref):
+        """Resolve a caption reference to the underlying TextItem, defensively."""
+        # If the ref already carries the text, use it directly (also covers fakes).
+        if hasattr(cap_ref, "text"):
+            return cap_ref
+        # Docling Ref objects carry a .cref (target item UUID); try to resolve.
+        cref = getattr(cap_ref, "cref", None)
+        if cref is not None:
+            for item, _level in doc.iterate_items():
+                if getattr(item, "id", None) == cref or getattr(item, "uuid", None) == cref:
+                    return item
+        return None
+
+    def _find_segment_by_item(self, segments: list[Segment], cap_item) -> Optional[Segment]:
+        """Find the segment built from the given source Docling item."""
+        for seg in segments:
+            if getattr(seg, "_source_item", None) is cap_item:
+                return seg
+        return None
+
+    def _merge_fragmented_paragraphs(self, segments: list[Segment]) -> list[Segment]:
+        """
+        Merge consecutive PARAGRAPH segments that Docling's Markdown backend
+        fragmented into separate TextItems (one per inline-format run: bold,
+        hyperlink, etc.).
+
+        Conservative: only merges when there is no structural boundary (same
+        level), neither segment is a caption, and the previous segment is short
+        and does not end with sentence-ending punctuation — so real paragraph
+        and section boundaries are preserved.
+        """
+        if not segments:
+            return segments
+
+        merged: list[Segment] = []
+        for seg in segments:
+            if (
+                merged
+                and seg.segment_type == SegmentType.PARAGRAPH
+                and merged[-1].segment_type == SegmentType.PARAGRAPH
+                and seg.level == merged[-1].level
+                and merged[-1].caption_of is None
+                and seg.caption_of is None
+                and len(merged[-1].text) < 200
+                and not self._ends_sentence(merged[-1].text)
+            ):
+                merged[-1].text = f"{merged[-1].text} {seg.text}".strip()
+            else:
+                merged.append(seg)
+
+        # re-assign order_index after merging so reading order stays contiguous
+        for i, seg in enumerate(merged):
+            seg.order_index = i
+        return merged
+
+    @staticmethod
+    def _ends_sentence(text: str) -> bool:
+        t = text.rstrip()
+        if t.endswith("..."):  # ellipsis = continuation, not a sentence end
+            return False
+        return t.endswith((".", "!", "?", ":", ";"))
 
     def _link_footnotes(self, doc, segments: list[Segment]) -> None:
         """

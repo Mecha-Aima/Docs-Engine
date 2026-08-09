@@ -50,6 +50,63 @@ def fake_doc_with_figure():
     ])
 
 
+def _fake_item_with_captions(label, text, captions, page_no=1):
+    """A fake Docling item that carries a native .captions reference list."""
+    return SimpleNamespace(label=label, text=text, captions=captions, prov=[SimpleNamespace(page_no=page_no)])
+
+
+@pytest.fixture
+def fake_doc_native_caption():
+    """Table whose caption is linked via Docling's native .captions reference."""
+    caption_item = _fake_item("caption", "Table 2: Regional breakdown by quarter")
+    table_item = _fake_item_with_captions(
+        "table",
+        "| Region | Q1 |\n|---|---|\n| APAC | 10 |",
+        captions=[caption_item],
+    )
+    # The caption item is part of the document's items (as in real Docling),
+    # and the table's .captions list references it.
+    return _FakeDoc([
+        (_fake_item("title", "Q3 Report"), 0),
+        (table_item, 1),
+        (caption_item, 1),
+    ])
+
+
+@pytest.fixture
+def fake_doc_exhibit_caption():
+    """Table whose caption uses a broader marker ('Exhibit 1: ...')."""
+    return _FakeDoc([
+        (_fake_item("title", "Annual Report"), 0),
+        (_fake_item("table", "| Item | Value |\n|---|---|\n| A | 1 |"), 1),
+        (_fake_item("paragraph", "Exhibit 1: Consolidated financial statements."), 1),
+    ])
+
+
+@pytest.fixture
+def fake_doc_no_caption():
+    """Figure with no nearby caption text at all (embedded image)."""
+    return _FakeDoc([
+        (_fake_item("title", "Report"), 0),
+        (_fake_item("picture", ""), 1),
+        (_fake_item("paragraph", "Revenue grew across all regions in Q3."), 1),
+    ])
+
+
+@pytest.fixture
+def fake_doc_fragmented_markdown():
+    """Reproduces Docling's Markdown backend fragmenting one sentence into
+    several TextItems (one per inline-format run: bold, hyperlink, etc.)."""
+    return _FakeDoc([
+        (_fake_item("title", "GitLab Handbook"), 0),
+        (_fake_item("paragraph", "The"), 1),
+        (_fake_item("paragraph", "GitLab Handbook"), 1),
+        (_fake_item("paragraph", "is the single source of truth for how we operate at GitLab..."), 1),
+        (_fake_item("paragraph", "value of transparency"), 1),
+        (_fake_item("paragraph", ", the GitLab Handbook is entirely open to the world..."), 1),
+    ])
+
+
 @pytest.fixture
 def segments(fake_doc):
     return LayoutSegmenter().segment(fake_doc, doc_id="q3-report")
@@ -102,6 +159,54 @@ def test_caption_linked_to_figure(fake_doc_with_figure):
 def test_order_index_preserves_reading_order(segments):
     indices = [s.order_index for s in segments]
     assert indices == sorted(indices)
+
+
+# --- Caption-linking refinements (GAP 1) ------------------------------------
+
+def test_caption_linked_via_native_captions_reference(fake_doc_native_caption):
+    """Docling's native .captions reference list should be honored."""
+    segments = LayoutSegmenter().segment(fake_doc_native_caption, doc_id="native")
+    table_seg = next(s for s in segments if s.segment_type == SegmentType.TABLE)
+    assert len(table_seg.caption_ids) == 1
+    caption_seg = next(s for s in segments if s.text.startswith("Table 2:"))
+    assert caption_seg.caption_of == table_seg.segment_id
+
+
+def test_caption_linked_with_broader_markers(fake_doc_exhibit_caption):
+    """'Exhibit 1: ...' style captions should link via the broadened heuristic."""
+    segments = LayoutSegmenter().segment(fake_doc_exhibit_caption, doc_id="exhibit")
+    table_seg = next(s for s in segments if s.segment_type == SegmentType.TABLE)
+    assert len(table_seg.caption_ids) == 1
+    caption_seg = next(s for s in segments if s.text.startswith("Exhibit 1:"))
+    assert caption_seg.caption_of == table_seg.segment_id
+
+
+def test_no_caption_leaves_caption_ids_empty(fake_doc_no_caption):
+    """A figure with no nearby caption text -> caption_ids == [] (correct, not a bug)."""
+    segments = LayoutSegmenter().segment(fake_doc_no_caption, doc_id="nocap")
+    figure_seg = next(s for s in segments if s.segment_type == SegmentType.FIGURE)
+    assert figure_seg.caption_ids == []
+
+
+# --- Markdown fragmentation merge (GAP 2) -----------------------------------
+
+def test_fragmented_markdown_paragraphs_merged(fake_doc_fragmented_markdown):
+    """Consecutive short same-level paragraphs without terminal punctuation merge into one."""
+    segments = LayoutSegmenter().segment(fake_doc_fragmented_markdown, doc_id="gitlab")
+    paragraphs = [s for s in segments if s.segment_type == SegmentType.PARAGRAPH]
+    # all 5 fragments should merge into a single logical paragraph
+    assert len(paragraphs) == 1
+    assert "GitLab Handbook" in paragraphs[0].text
+    assert "single source of truth" in paragraphs[0].text
+    assert "value of transparency" in paragraphs[0].text
+
+
+def test_real_paragraph_boundary_not_merged(segments):
+    """Two paragraphs separated by a table must NOT be merged."""
+    # fake_doc has: ... paragraph, table, paragraph — the two paragraphs are
+    # not adjacent, so they must remain separate segments.
+    paragraphs = [s for s in segments if s.segment_type == SegmentType.PARAGRAPH]
+    assert len(paragraphs) == 2
 
 
 # --- Metadata-tagged episodes (DOC-9 / DOC-10) ------------------------------

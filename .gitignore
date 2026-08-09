@@ -1,44 +1,29 @@
 # Python
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-dist/
+*.pyc
 *.egg-info/
-.eggs/
-
-# uv / pip
-.venv/
-venv/
-uv.lock.bak
-
-# Environment variables — NEVER commit your real .env
-.env
-!infra/.env.example
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-
-# Test / coverage
+dist/
+build/
 .pytest_cache/
 .coverage
 htmlcov/
 .mypy_cache/
 .ruff_cache/
 
+# Environment / secrets — NEVER commit these
+.env
+.env.*
+!.env.example
+
+# Virtual environment
+.venv/
+
 # Docling model cache (large files, not project code)
-~/.cache/docling/
 .docling_cache/
+.cache/docling/
+
+# Sample document corpus (large files, fetched locally per-dev via fetch_drive_corpus.py)
+.cache/corpus/
 
 # Governance log — commit this; it is shared team data
 # eval/governance_log.jsonl  ← intentionally NOT ignored
@@ -48,6 +33,10 @@ htmlcov/
 
 # Jupyter notebooks in spike area (optional — comment out to track .ipynb)
 eval/extraction_spike/*.ipynb
+.ipynb_checkpoints/
 
-# Local sample data testing
-data/
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
