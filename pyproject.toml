@@ -24,6 +24,7 @@ dependencies = [
     "anthropic>=0.121.0",
     "openai>=2.53.0",
     "docling[vlm]>=2.118.1",
+    "gdown>=6.1.0",
 ]
 
 [project.optional-dependencies]
