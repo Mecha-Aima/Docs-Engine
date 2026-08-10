@@ -31,7 +31,7 @@ from knowledge_engine.ingestion.manifest import (
 )
 from knowledge_engine.ingestion.metadata import Episode, build_episodes
 from knowledge_engine.ingestion.parsing.parser import DoclingParser
-from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter
+from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter, should_skip_extraction
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +176,27 @@ async def add_document(
         extra=extra,
     )
 
-    # 5. Submit episodes to Graphiti client if provided
+    # 5. Submit high-value episodes to Graphiti client if provided (DOC-50)
+    settings = get_settings()
+    min_chars = getattr(settings, "skip_extraction_min_chars", 50)
+    min_words = getattr(settings, "skip_extraction_min_words", 8)
+
+    extractable_segment_ids = {
+        s.segment_id for s in segments if not should_skip_extraction(s, min_chars=min_chars, min_words=min_words)
+    }
+    skipped_count = len(segments) - len(extractable_segment_ids)
+    graph_episodes = [ep for ep in episodes if ep.segment_id in extractable_segment_ids]
+
+    logger.info(
+        f"[Ingestion] Segment breakdown for '{path.name}': {len(graph_episodes)} extractable episodes, "
+        f"{skipped_count} skipped (furniture/headings/micro-fragments)."
+    )
+    print(
+        f"[Ingestion] Segment breakdown: {len(graph_episodes)} extractable episodes, "
+        f"{skipped_count} skipped low-value segments",
+        flush=True,
+    )
+
     client = graphiti_client
     if client is None:
         try:
@@ -192,7 +212,7 @@ async def add_document(
         edge_type_map = _get_cached_edge_type_map()
         ep_type = _get_episode_type()
 
-        for ep in episodes:
+        for ep in graph_episodes:
             try:
                 ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
                 ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
@@ -212,8 +232,8 @@ async def add_document(
                 logger.error(f"[Ingestion] Failed to submit episode '{ep.episode_id}': {e}")
 
     _INGESTED_HASH_CACHE.add(file_hash)
-    print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} episodes).", flush=True)
-    logger.info(f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} episodes).")
+    print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).", flush=True)
+    logger.info(f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).")
     return episodes
 
 

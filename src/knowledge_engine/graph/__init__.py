@@ -29,7 +29,7 @@ import. Keep graph/schema/ stable early so ingestion/ can build against it.
 """
 
 from knowledge_engine.graph.governance import ProposedType, TypeReviewLog
-from knowledge_engine.graph.mapper import build_episode_kwargs
+from knowledge_engine.graph.mapper import build_episode_kwargs, parse_edge_attributes
 from knowledge_engine.graph.resolution import AliasRegistry, resolve_entity
 from knowledge_engine.graph.schema import (
     EDGE_TYPE_MAP,
@@ -54,5 +54,6 @@ __all__ = [
     "get_edge_type_map",
     "get_edge_types",
     "get_entity_types",
+    "parse_edge_attributes",
     "resolve_entity",
 ]

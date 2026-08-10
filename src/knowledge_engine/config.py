@@ -82,6 +82,7 @@ Key references
 - DOC-16, DOC-32 acceptance criteria
 """
 
+import os
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -108,6 +109,11 @@ class Settings(BaseSettings):
     embedding_provider: str = "openrouter"
     embedding_api_key: str = ""
     embedding_model: str = "nvidia/nemotron-3-embed-1b:free"
+
+    semaphore_limit: int = Field(default=5, validation_alias="SEMAPHORE_LIMIT")
+    skip_extraction_min_chars: int = Field(default=50, validation_alias="SKIP_EXTRACTION_MIN_CHARS")
+    skip_extraction_min_words: int = Field(default=5, validation_alias="SKIP_EXTRACTION_MIN_WORDS")
+    fallback_llm_model: str = "meta/llama-3.3-70b-instruct"
 
     graph_backend: Literal["falkordb", "neo4j"] = "falkordb"
     falkordb_host: str = "localhost"
@@ -152,7 +158,9 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Any:
     """Return the singleton Settings instance."""
-    return Settings()
+    settings = Settings()
+    os.environ["SEMAPHORE_LIMIT"] = str(settings.semaphore_limit)
+    return settings
 
 
 @lru_cache(maxsize=1)
@@ -206,3 +214,10 @@ def get_llm_client() -> Any:
         api_key=settings.llm_api_key or "missing-api-key",
         base_url=base_urls.get(settings.llm_provider),
     )
+
+
+@lru_cache(maxsize=1)
+def get_fallback_llm_client() -> Any:
+    """Return the fallback LLM client (e.g. OpenAI client for NVIDIA NIM or OpenRouter)."""
+    return get_llm_client()
+

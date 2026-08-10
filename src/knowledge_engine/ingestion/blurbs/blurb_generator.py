@@ -60,7 +60,7 @@ class BlurbGenerator:
     to situate segments within their parent document. (DOC-9)
     Includes automatic fallback to NVIDIA NIM (FALLBACK_API_KEY) if rate limits occur.
     """
-    def __init__(self, api_key: str = None, model: str = None):
+    def __init__(self, api_key: str = "", model: str = ""):
         from knowledge_engine.config import get_fallback_llm_client, get_llm_client, get_settings
         
         settings = get_settings()
@@ -121,8 +121,34 @@ class BlurbGenerator:
     async def generate_blurbs(self, chunks: list[Any], full_document_text: str) -> dict[str, str]:
         if self.semaphore is None:
             self.semaphore = asyncio.Semaphore(self.concurrency_limit)
-        tasks = [
-            self._generate_single_blurb(chunk, full_document_text) for chunk in chunks
-        ]
-        results = await asyncio.gather(*tasks)
-        return dict(results)
+
+        from knowledge_engine.config import get_settings
+        from knowledge_engine.ingestion.segmentation.chunker import should_skip_extraction
+
+        settings = get_settings()
+        min_chars = getattr(settings, "skip_extraction_min_chars", 50)
+        min_words = getattr(settings, "skip_extraction_min_words", 8)
+
+        tasks = []
+        results_direct: dict[str, str] = {}
+        current_heading = ""
+
+        for chunk in chunks:
+            seg_type = getattr(chunk, "segment_type", None)
+            if seg_type == SegmentType.HEADING:
+                current_heading = getattr(chunk, "text", "").strip()
+
+            chunk_id = getattr(chunk, "segment_id", None) or (chunk.get("id") if isinstance(chunk, dict) else "Unknown")
+
+            if should_skip_extraction(chunk, min_chars=min_chars, min_words=min_words):
+                doc_title = str(chunk_id).split("-seg-")[0] if "-seg-" in str(chunk_id) else str(chunk_id)
+                results_direct[str(chunk_id)] = generate_blurb_heuristic(chunk, doc_title=doc_title, preceding_heading=current_heading)
+            else:
+                tasks.append(self._generate_single_blurb(chunk, full_document_text))
+
+        if tasks:
+            async_results = await asyncio.gather(*tasks)
+            results_direct.update(dict(async_results))
+
+        return results_direct
+
