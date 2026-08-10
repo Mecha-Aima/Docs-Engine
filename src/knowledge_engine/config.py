@@ -104,9 +104,9 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_batch_mode: bool = True
 
-    embedding_provider: str = "openai"
+    embedding_provider: str = "openrouter"
     embedding_api_key: str = ""
-    embedding_model: str = "text-embedding-3-small"
+    embedding_model: str = "nvidia/nemotron-3-embed-1b:free"
 
     graph_backend: Literal["falkordb", "neo4j"] = "falkordb"
     falkordb_host: str = "localhost"
