@@ -9,13 +9,12 @@ one callable entry point.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
-from knowledge_engine.config import get_graphiti_client, get_settings
+from knowledge_engine.config import get_graphiti_client
 from knowledge_engine.graph.schema import (
     get_edge_type_map,
     get_edge_types,
@@ -38,6 +37,29 @@ logger = logging.getLogger(__name__)
 
 # Cache of ingested document SHA256 hashes to prevent redundant processing (DOC-12)
 _INGESTED_HASH_CACHE: set[str] = set()
+
+# Cache schema lookups (DOC-OPT-INGEST)
+_ENTITY_TYPES_CACHE = None
+_EDGE_TYPES_CACHE = None
+_EDGE_TYPE_MAP_CACHE = None
+
+def _get_cached_entity_types():
+    global _ENTITY_TYPES_CACHE
+    if _ENTITY_TYPES_CACHE is None:
+        _ENTITY_TYPES_CACHE = get_entity_types()
+    return _ENTITY_TYPES_CACHE
+
+def _get_cached_edge_types():
+    global _EDGE_TYPES_CACHE
+    if _EDGE_TYPES_CACHE is None:
+        _EDGE_TYPES_CACHE = get_edge_types()
+    return _EDGE_TYPES_CACHE
+
+def _get_cached_edge_type_map():
+    global _EDGE_TYPE_MAP_CACHE
+    if _EDGE_TYPE_MAP_CACHE is None:
+        _EDGE_TYPE_MAP_CACHE = get_edge_type_map()
+    return _EDGE_TYPE_MAP_CACHE
 
 
 def _get_episode_type() -> Any:
@@ -81,14 +103,14 @@ async def _is_already_ingested(
 
 
 async def add_document(
-    file_path: Union[str, Path],
-    region: Optional[str] = None,
-    lifecycle_stage: Optional[str] = None,
+    file_path: str | Path,
+    region: str | None = None,
+    lifecycle_stage: str | None = None,
     graphiti_client: Any = None,
     use_llm_blurbs: bool = True,
     force: bool = False,
-    extra_metadata: Optional[Dict[str, Any]] = None,
-) -> List[Episode]:
+    extra_metadata: dict[str, Any] | None = None,
+) -> list[Episode]:
     """
     Full ingestion pipeline for a single document. (DOC-11)
 
@@ -130,7 +152,7 @@ async def add_document(
         return []
 
     # 3. Generate contextual blurbs
-    blurbs: Dict[str, str] = {}
+    blurbs: dict[str, str] = {}
     if use_llm_blurbs:
         try:
             blurb_gen = BlurbGenerator()
@@ -165,14 +187,14 @@ async def add_document(
     if client is not None:
         print(f"[Ingestion] Submitting {len(episodes)} episodes to Graphiti (region: {final_region})...", flush=True)
         logger.info(f"[Ingestion] Submitting {len(episodes)} episodes to Graphiti (region: {final_region})...")
-        entity_types = get_entity_types()
-        edge_types = get_edge_types()
-        edge_type_map = get_edge_type_map()
+        entity_types = _get_cached_entity_types()
+        edge_types = _get_cached_edge_types()
+        edge_type_map = _get_cached_edge_type_map()
         ep_type = _get_episode_type()
 
         for ep in episodes:
             try:
-                ref_time_str = ep.metadata.timestamp or datetime.now(timezone.utc).isoformat()
+                ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
                 ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
 
                 await client.add_episode(
@@ -196,11 +218,11 @@ async def add_document(
 
 
 async def add_corpus(
-    intake_dir: Union[str, Path],
+    intake_dir: str | Path,
     graphiti_client: Any = None,
     use_llm_blurbs: bool = True,
     concurrency_limit: int = 2,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Asynchronously processes and ingests an entire document corpus directory.
     """
@@ -209,7 +231,6 @@ async def add_corpus(
     logger.info(f"[Corpus Ingestion] Scanned {len(manifest)} documents from: {intake_dir}")
 
     semaphore = asyncio.Semaphore(concurrency_limit)
-    results: List[Dict[str, Any]] = []
 
     async def _process_entry(entry):
         async with semaphore:
@@ -238,7 +259,7 @@ async def add_corpus(
     failed_count = sum(1 for r in res_list if r["status"] == "error")
     total_episodes = sum(r["episodes"] for r in res_list)
 
-    summary = {
+    summary: dict[str, Any] = {
         "total_documents": len(manifest),
         "successful_documents": success_count,
         "failed_documents": failed_count,
