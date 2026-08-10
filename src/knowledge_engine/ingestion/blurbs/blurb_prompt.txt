@@ -1,0 +1,14 @@
+You are an AI assistant helping to build a knowledge graph. 
+
+<document>
+{{WHOLE_DOCUMENT}}
+</document>
+
+Here is a chunk from the document above:
+<chunk>
+{{CHUNK_TEXT}}
+</chunk>
+
+Please provide a 1-2 sentence contextual blurb that situates this chunk within the overall document so that if this chunk is read in isolation, the reader understands exactly what it refers to. 
+Do not explain the document as a whole, just situate the specific chunk.
+Only return the 1-2 sentence blurb. Do not include any tags or intro text.
