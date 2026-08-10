@@ -52,6 +52,7 @@ from graphiti_core.search.search_config import (
     SearchConfig,
 )
 
+from knowledge_engine.config import get_settings
 from knowledge_engine.retrieval.fusion import Signal, SignalWeights, weighted_rrf
 from knowledge_engine.retrieval.traversal import apply_hop_limit
 from knowledge_engine.retrieval.tuning import load_weights
@@ -155,17 +156,17 @@ class KnowledgeSearcher:
     ) -> None:
         self.graphiti_client = graphiti_client
         self.hop_limit = hop_limit
-        self._weights = weights  # lazily resolved on first search()
+        self._weights = weights if weights is not None else load_weights()
+        self._alias_cache = self._load_alias_map()
+        self._settings_cache = get_settings()
+        self._lexical_config = apply_hop_limit(_LEXICAL_BASE, hop_limit=self.hop_limit)
+        self._semantic_config = apply_hop_limit(_SEMANTIC_BASE, hop_limit=self.hop_limit)
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _get_weights(self) -> SignalWeights:
-        """Return weights, loading from YAML on first call."""
-        if self._weights is None:
-            self._weights = load_weights()
-        return self._weights
+
 
     @staticmethod
     def _expand_lexical_query(query: str, alias_map: dict[str, str]) -> str:
@@ -263,19 +264,17 @@ class KnowledgeSearcher:
         automatically retries across all known regions and sets
         is_cross_region=True on every result.
         """
-        from knowledge_engine.config import get_settings
-
-        settings = get_settings()
+        settings = self._settings_cache
         known_regions: list[str] = list(settings.known_regions)
         target_group_ids: list[str] = [region] if region else known_regions
 
         # --- DOC-38: alias expansion for BM25 lexical matching ---
-        alias_map = self._load_alias_map()
+        alias_map = self._alias_cache
         lexical_query = self._expand_lexical_query(query, alias_map)
 
         # --- DOC-26: bounded configs — apply_hop_limit deep-copies each base ---
-        lexical_config = apply_hop_limit(_LEXICAL_BASE, hop_limit=self.hop_limit)
-        semantic_config = apply_hop_limit(_SEMANTIC_BASE, hop_limit=self.hop_limit)
+        lexical_config = self._lexical_config
+        semantic_config = self._semantic_config
 
         # --- First pass: target region(s) ---
         lexical_res, semantic_res = await asyncio.gather(
@@ -325,7 +324,7 @@ class KnowledgeSearcher:
         # --- DOC-39: weighted RRF fusion (DOC-25 weights: lexical > semantic) ---
         fused = weighted_rrf(
             {Signal.LEXICAL: lex_uuids, Signal.SEMANTIC: sem_uuids},
-            weights=self._get_weights(),
+            weights=self._weights,
             limit=max_results,
         )
 
