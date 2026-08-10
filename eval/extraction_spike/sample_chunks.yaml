@@ -1,0 +1,525 @@
+# Phase 0 validation spike — sample chunks  (DOC-33)
+# ====================================================
+# 18 document segments modelled on real GL/AGL automotive documentation
+# across three regions. Realistic rather than verbatim: same shape, same
+# vocabulary drift between regions, same lifecycle structure, no customer
+# data.
+#
+# The set is constructed to exercise the three Phase 0 questions
+# (implementation plan §9), not just to be "some text":
+#
+#   (a) CUSTOM TYPES     — the chunks between them mention products,
+#       capabilities, processes, requirements, policies, organisations and
+#       dated events, so all eight starting entity types have something to
+#       bind to and none is left untested.
+#
+#   (b) group_id SCOPING — `MY-GL-002` says side-approach detection is out
+#       of scope for Malaysia; `AU-GL-004` documents it fully under a
+#       completely different name. That is exactly the §1 failure mode: the
+#       answer exists, in another region, under other words. A cross-region
+#       query must find it; a Malaysia-scoped query must not.
+#
+#   (c) TEMPORAL SUPERSESSION — `MY-GL-003` fixes the lateral alert
+#       threshold at 1.8 m. `MY-AGL-011`, dated four months later, raises it
+#       to 2.5 m and says so explicitly. Graphiti should close the validity
+#       window on the 1.8 m fact rather than delete it. This is the single
+#       most important assertion in the spike.
+#
+# Vocabulary drift is deliberate. The same underlying capability appears as:
+#   MY: "Collision Avoidance Module (CAM)"
+#   AU: "Proximity-Based Intersection Sensor"
+#   UK: "Forward and Lateral Hazard Detection"
+# Cross-region entity resolution (§5.5) is the hardest problem in the
+# project; this is the smallest corpus that reproduces it.
+#
+# ---------------------------------------------------------------------------
+# Field reference
+# ---------------------------------------------------------------------------
+#   id                 stable chunk id, used in spike output
+#   region             episode group_id  (MY | AU | UK)
+#   lifecycle_stage    GL | AGL
+#   source_document_id / source_filename    provenance
+#   section_path       where in the document this sat
+#   page_start/page_end
+#   content_type       paragraph | table | heading
+#   document_date      drives episode valid_at; AGL dates must be later
+#                      than the GL documents they supersede
+#   text               the chunk itself, already prefixed with the kind of
+#                      one-sentence contextual blurb the real pipeline will
+#                      generate (§3.3, §4) — so the spike measures extraction
+#                      on realistically-prepared input, not on raw dump
+#   facts              OFFLINE MODE ONLY. Hand-authored triples used when
+#                      the spike runs without an LLM. Live mode ignores this
+#                      entirely and lets extraction do the work; the two can
+#                      then be compared.
+# ---------------------------------------------------------------------------
+
+chunks:
+  # =========================================================================
+  # Malaysia — Go Live
+  # =========================================================================
+  - id: MY-GL-001
+    region: MY
+    lifecycle_stage: GL
+    source_document_id: doc-my-gl-platform-spec-v1
+    source_filename: MY_GoLive_Platform_Specification_v1.2.pdf
+    section_path: "1. Platform Overview > 1.1 Scope"
+    page_start: 3
+    page_end: 3
+    content_type: paragraph
+    document_date: 2025-03-14
+    text: >-
+      This paragraph opens the Malaysian Go Live platform specification and
+      establishes which vehicle platform the document covers. The Aruna X5
+      passenger platform is manufactured and homologated by Aruna Mobility
+      Malaysia Sdn Bhd for the Malaysian domestic market. All driver
+      assistance functions described in this specification are delivered on
+      the AX-ECU-4 electronic control unit. The Aruna X5 is a regional
+      variant of the global Aruna X platform.
+    facts:
+      - source: {name: "Aruna X5", type: Product}
+        relation: OWNED_BY
+        target: {name: "Aruna Mobility Malaysia Sdn Bhd", type: Organization}
+        fact: "The Aruna X5 passenger platform is manufactured and homologated by Aruna Mobility Malaysia Sdn Bhd."
+      - source: {name: "AX-ECU-4", type: Product}
+        relation: PART_OF
+        target: {name: "Aruna X5", type: Product}
+        fact: "All Aruna X5 driver assistance functions are delivered on the AX-ECU-4 electronic control unit."
+
+  - id: MY-GL-002
+    region: MY
+    lifecycle_stage: GL
+    source_document_id: doc-my-gl-platform-spec-v1
+    source_filename: MY_GoLive_Platform_Specification_v1.2.pdf
+    section_path: "1. Platform Overview > 1.3 Out of Scope"
+    page_start: 5
+    page_end: 5
+    content_type: paragraph
+    document_date: 2025-03-14
+    text: >-
+      This paragraph lists functions explicitly excluded from the Malaysian
+      launch. Side approach detection is out of scope for the Malaysian Go
+      Live and is not certified on the AX-ECU-4 at launch. Rear cross-traffic
+      alert is likewise deferred. Regions evaluating these functions should
+      refer to their own homologation documentation.
+    facts:
+      - source: {name: "Side Approach Detection", type: Capability}
+        relation: RELATED_TO
+        target: {name: "Aruna X5", type: Product}
+        fact: "Side approach detection is explicitly out of scope for the Malaysian Go Live and is not certified on the AX-ECU-4 at launch."
+
+  - id: MY-GL-003
+    region: MY
+    lifecycle_stage: GL
+    source_document_id: doc-my-gl-adas-thresholds-v1
+    source_filename: MY_GoLive_ADAS_Thresholds_v1.0.pdf
+    section_path: "4. Sensor Configuration > 4.2 Alert Thresholds"
+    page_start: 18
+    page_end: 18
+    content_type: table
+    document_date: 2025-03-14
+    text: >-
+      This table is from section 4.2 of the Malaysian Go Live ADAS threshold
+      specification and defines the distances at which each alert fires.
+      | Alert                        | Trigger distance | Sensor        |
+      | Lateral Obstacle Alert       | 1.8 m            | LRR-220 radar |
+      | Forward Collision Warning    | 12.0 m           | LRR-220 radar |
+      | Low Speed Manoeuvre Warning  | 0.9 m            | USS-12 array  |
+      The Lateral Obstacle Alert threshold of 1.8 m applies to all Aruna X5
+      trim levels at Go Live.
+    facts:
+      - source: {name: "Lateral Obstacle Alert", type: Capability}
+        relation: GOVERNED_BY
+        target: {name: "MY Alert Threshold Specification 4.2", type: Requirement}
+        fact: "The Lateral Obstacle Alert triggers at a distance of 1.8 m on all Aruna X5 trim levels at Go Live."
+        supersedable: true
+
+  - id: MY-GL-004
+    region: MY
+    lifecycle_stage: GL
+    source_document_id: doc-my-gl-adas-thresholds-v1
+    source_filename: MY_GoLive_ADAS_Thresholds_v1.0.pdf
+    section_path: "4. Sensor Configuration > 4.1 Sensor Inventory"
+    page_start: 16
+    page_end: 17
+    content_type: paragraph
+    document_date: 2025-03-14
+    text: >-
+      This paragraph from the sensor inventory section describes the radar
+      hardware behind the Malaysian collision functions. The Collision
+      Avoidance Module (CAM) is implemented on the Aruna X5 using a single
+      forward-facing LRR-220 long range radar supplemented by a twelve-sensor
+      USS-12 ultrasonic array. The Collision Avoidance Module depends on the
+      LRR-220 radar for all detections beyond 3 metres.
+    facts:
+      - source: {name: "Aruna X5", type: Product}
+        relation: IMPLEMENTS
+        target: {name: "Collision Avoidance Module", type: Capability}
+        fact: "The Aruna X5 implements the Collision Avoidance Module (CAM) using a forward-facing LRR-220 radar and a twelve-sensor USS-12 ultrasonic array."
+      - source: {name: "Collision Avoidance Module", type: Capability}
+        relation: DEPENDS_ON
+        target: {name: "LRR-220", type: Product}
+        fact: "The Collision Avoidance Module depends on the LRR-220 long range radar for all detections beyond 3 metres."
+
+  - id: MY-GL-005
+    region: MY
+    lifecycle_stage: GL
+    source_document_id: doc-my-gl-homologation-v1
+    source_filename: MY_GoLive_Homologation_Record.docx
+    section_path: "2. Approval > 2.1 Certification"
+    page_start: 4
+    page_end: 4
+    content_type: paragraph
+    document_date: 2025-03-14
+    text: >-
+      This paragraph records the regulatory approval under which the
+      Malaysian launch proceeds. The Aruna X5 driver assistance package is
+      certified under MS 2593:2023, the Malaysian standard for advanced
+      driver assistance systems. Certification was granted following the
+      ADAS Field Validation Process, a six-week closed-course and public-road
+      test programme owned by the Kuala Lumpur Validation Team.
+    facts:
+      - source: {name: "Collision Avoidance Module", type: Capability}
+        relation: GOVERNED_BY
+        target: {name: "MS 2593:2023", type: Policy}
+        fact: "The Aruna X5 driver assistance package is certified under MS 2593:2023, the Malaysian standard for advanced driver assistance systems."
+      - source: {name: "ADAS Field Validation Process", type: Process}
+        relation: OWNED_BY
+        target: {name: "Kuala Lumpur Validation Team", type: Organization}
+        fact: "The ADAS Field Validation Process is a six-week closed-course and public-road test programme owned by the Kuala Lumpur Validation Team."
+
+  - id: MY-GL-006
+    region: MY
+    lifecycle_stage: GL
+    source_document_id: doc-my-gl-homologation-v1
+    source_filename: MY_GoLive_Homologation_Record.docx
+    section_path: "3. Launch > 3.1 Go Live Date"
+    page_start: 7
+    page_end: 7
+    content_type: paragraph
+    document_date: 2025-03-14
+    text: >-
+      This paragraph fixes the Malaysian launch date. The Aruna X5 Go Live
+      for the Malaysian market took place on 1 April 2025. All specifications
+      in the Go Live document set describe the vehicle as configured on that
+      date.
+    facts:
+      - source: {name: "Aruna X5 Malaysia Go Live", type: Event}
+        relation: RELATED_TO
+        target: {name: "Aruna X5", type: Product}
+        fact: "The Aruna X5 Go Live for the Malaysian market took place on 1 April 2025."
+
+  # =========================================================================
+  # Australia — Go Live
+  # =========================================================================
+  - id: AU-GL-001
+    region: AU
+    lifecycle_stage: GL
+    source_document_id: doc-au-gl-platform-spec-v2
+    source_filename: AU_GoLive_Vehicle_Systems_Spec_v2.1.pdf
+    section_path: "1. Introduction"
+    page_start: 2
+    page_end: 2
+    content_type: paragraph
+    document_date: 2025-06-02
+    text: >-
+      This introductory paragraph identifies the platform covered by the
+      Australian Go Live systems specification. The Aruna X5-AU is the
+      Australian market variant of the Aruna X platform, distributed by Aruna
+      Mobility Australia Pty Ltd. It carries a superset of the driver
+      assistance functions offered in other right-hand-drive markets.
+    facts:
+      - source: {name: "Aruna X5-AU", type: Product}
+        relation: OWNED_BY
+        target: {name: "Aruna Mobility Australia Pty Ltd", type: Organization}
+        fact: "The Aruna X5-AU is the Australian market variant of the Aruna X platform, distributed by Aruna Mobility Australia Pty Ltd."
+
+  - id: AU-GL-002
+    region: AU
+    lifecycle_stage: GL
+    source_document_id: doc-au-gl-platform-spec-v2
+    source_filename: AU_GoLive_Vehicle_Systems_Spec_v2.1.pdf
+    section_path: "5. Detection Systems > 5.1 Proximity Sensing"
+    page_start: 22
+    page_end: 23
+    content_type: paragraph
+    document_date: 2025-06-02
+    text: >-
+      This paragraph from the Australian detection systems chapter describes
+      the primary proximity function. The Proximity-Based Intersection Sensor
+      is the Australian designation for the platform's collision avoidance
+      capability. It fuses long range radar returns with short range corner
+      radar to build a 270-degree hazard picture around the vehicle. The
+      Proximity-Based Intersection Sensor is implemented on the Aruna X5-AU
+      and depends on the SRR-90 corner radar pair in addition to the forward
+      LRR-220.
+    facts:
+      - source: {name: "Aruna X5-AU", type: Product}
+        relation: IMPLEMENTS
+        target: {name: "Proximity-Based Intersection Sensor", type: Capability}
+        fact: "The Proximity-Based Intersection Sensor is the Australian designation for the platform's collision avoidance capability and fuses long range radar with short range corner radar for a 270-degree hazard picture."
+      - source: {name: "Proximity-Based Intersection Sensor", type: Capability}
+        relation: DEPENDS_ON
+        target: {name: "SRR-90", type: Product}
+        fact: "The Proximity-Based Intersection Sensor depends on the SRR-90 corner radar pair in addition to the forward LRR-220 radar."
+
+  - id: AU-GL-003
+    region: AU
+    lifecycle_stage: GL
+    source_document_id: doc-au-gl-platform-spec-v2
+    source_filename: AU_GoLive_Vehicle_Systems_Spec_v2.1.pdf
+    section_path: "5. Detection Systems > 5.2 Corner Radar Coverage"
+    page_start: 24
+    page_end: 24
+    content_type: table
+    document_date: 2025-06-02
+    text: >-
+      This table from section 5.2 of the Australian systems specification
+      gives the corner radar coverage envelope that makes lateral detection
+      possible.
+      | Sensor | Mounting        | Azimuth coverage | Max range |
+      | SRR-90 | Front left/right| 150 deg          | 40 m      |
+      | SRR-90 | Rear left/right | 150 deg          | 40 m      |
+      | LRR-220| Front centre    | 20 deg           | 220 m     |
+      Four SRR-90 units are fitted as standard on all Aruna X5-AU trims.
+    facts:
+      - source: {name: "SRR-90", type: Product}
+        relation: PART_OF
+        target: {name: "Aruna X5-AU", type: Product}
+        fact: "Four SRR-90 corner radar units, each covering 150 degrees of azimuth to a range of 40 m, are fitted as standard on all Aruna X5-AU trims."
+
+  - id: AU-GL-004
+    region: AU
+    lifecycle_stage: GL
+    source_document_id: doc-au-gl-platform-spec-v2
+    source_filename: AU_GoLive_Vehicle_Systems_Spec_v2.1.pdf
+    section_path: "5. Detection Systems > 5.4 Side Approach Detection"
+    page_start: 27
+    page_end: 28
+    content_type: paragraph
+    document_date: 2025-06-02
+    text: >-
+      This is the substantive description of side approach detection in the
+      Australian Go Live specification, and it is the answer to the question
+      Malaysia cannot answer from its own documents. Side Approach Detection
+      warns the driver when another vehicle approaches from the left or right
+      flank at an angle greater than 45 degrees to the vehicle's heading. It
+      is a sub-function of the Proximity-Based Intersection Sensor and relies
+      entirely on the SRR-90 corner radar pair. Side Approach Detection is
+      certified for the Australian market and is active from vehicle
+      standstill up to 60 km/h.
+    facts:
+      - source: {name: "Side Approach Detection", type: Capability}
+        relation: PART_OF
+        target: {name: "Proximity-Based Intersection Sensor", type: Capability}
+        fact: "Side Approach Detection warns the driver when another vehicle approaches from the left or right flank at an angle greater than 45 degrees, and is a sub-function of the Proximity-Based Intersection Sensor."
+      - source: {name: "Side Approach Detection", type: Capability}
+        relation: DEPENDS_ON
+        target: {name: "SRR-90", type: Product}
+        fact: "Side Approach Detection relies entirely on the SRR-90 corner radar pair and is active from standstill up to 60 km/h in the Australian market."
+
+  - id: AU-GL-005
+    region: AU
+    lifecycle_stage: GL
+    source_document_id: doc-au-gl-compliance-v2
+    source_filename: AU_GoLive_Compliance_Matrix.xlsx
+    section_path: "Sheet1 > ADR Compliance"
+    page_start: 1
+    page_end: 1
+    content_type: table
+    document_date: 2025-06-02
+    text: >-
+      This compliance table from the Australian Go Live compliance matrix
+      maps each detection function to the Australian Design Rule it satisfies.
+      | Function                            | Standard   | Status   |
+      | Proximity-Based Intersection Sensor | ADR 108/00 | Compliant|
+      | Side Approach Detection             | ADR 108/00 | Compliant|
+      | Autonomous Emergency Braking        | ADR 98/00  | Compliant|
+      ADR 108/00 is administered by the Australian Department of
+      Infrastructure and mandates lateral hazard warning for new passenger
+      vehicles.
+    facts:
+      - source: {name: "Side Approach Detection", type: Capability}
+        relation: GOVERNED_BY
+        target: {name: "ADR 108/00", type: Policy}
+        fact: "Side Approach Detection is compliant with ADR 108/00, which mandates lateral hazard warning for new passenger vehicles in Australia."
+
+  - id: AU-GL-006
+    region: AU
+    lifecycle_stage: GL
+    source_document_id: doc-au-gl-compliance-v2
+    source_filename: AU_GoLive_Compliance_Matrix.xlsx
+    section_path: "Sheet2 > Launch Milestones"
+    page_start: 2
+    page_end: 2
+    content_type: paragraph
+    document_date: 2025-06-02
+    text: >-
+      This milestone entry records the Australian launch. The Aruna X5-AU Go
+      Live for the Australian market took place on 15 July 2025, following
+      completion of the ADR Type Approval Process owned by the Melbourne
+      Compliance Office.
+    facts:
+      - source: {name: "Aruna X5-AU Australia Go Live", type: Event}
+        relation: RELATED_TO
+        target: {name: "Aruna X5-AU", type: Product}
+        fact: "The Aruna X5-AU Go Live for the Australian market took place on 15 July 2025."
+      - source: {name: "ADR Type Approval Process", type: Process}
+        relation: OWNED_BY
+        target: {name: "Melbourne Compliance Office", type: Organization}
+        fact: "The ADR Type Approval Process is owned by the Melbourne Compliance Office."
+
+  # =========================================================================
+  # United Kingdom — Go Live
+  # =========================================================================
+  - id: UK-GL-001
+    region: UK
+    lifecycle_stage: GL
+    source_document_id: doc-uk-gl-safety-case-v1
+    source_filename: UK_GoLive_Safety_Case.pdf
+    section_path: "3. Hazard Analysis > 3.2 Detection Coverage"
+    page_start: 31
+    page_end: 32
+    content_type: paragraph
+    document_date: 2025-05-20
+    text: >-
+      This paragraph from the UK safety case describes the detection
+      capability under its British designation. Forward and Lateral Hazard
+      Detection is the UK designation for the combined collision avoidance
+      function on the Aruna X5-UK. It covers both the forward cone and the
+      vehicle flanks, and is treated as a single safety function for the
+      purposes of the hazard analysis.
+    facts:
+      - source: {name: "Aruna X5-UK", type: Product}
+        relation: IMPLEMENTS
+        target: {name: "Forward and Lateral Hazard Detection", type: Capability}
+        fact: "Forward and Lateral Hazard Detection is the UK designation for the combined collision avoidance function on the Aruna X5-UK, covering both the forward cone and the vehicle flanks."
+
+  - id: UK-GL-002
+    region: UK
+    lifecycle_stage: GL
+    source_document_id: doc-uk-gl-safety-case-v1
+    source_filename: UK_GoLive_Safety_Case.pdf
+    section_path: "4. Standards > 4.1 Applicable Regulation"
+    page_start: 40
+    page_end: 40
+    content_type: paragraph
+    document_date: 2025-05-20
+    text: >-
+      This paragraph lists the regulation the UK safety case is written
+      against. Forward and Lateral Hazard Detection is governed by UNECE
+      Regulation 152 as retained in UK law. The Coventry Type Approval Group
+      is responsible for maintaining the safety case and for annual
+      re-certification.
+    facts:
+      - source: {name: "Forward and Lateral Hazard Detection", type: Capability}
+        relation: GOVERNED_BY
+        target: {name: "UNECE Regulation 152", type: Policy}
+        fact: "Forward and Lateral Hazard Detection is governed by UNECE Regulation 152 as retained in UK law."
+      - source: {name: "UK_GoLive_Safety_Case.pdf", type: Document}
+        relation: OWNED_BY
+        target: {name: "Coventry Type Approval Group", type: Organization}
+        fact: "The Coventry Type Approval Group is responsible for maintaining the UK safety case and for annual re-certification."
+
+  # =========================================================================
+  # Malaysia — After Go Live
+  #
+  # MY-AGL-011 is the supersession probe. It is dated four months after
+  # MY-GL-003 and contradicts it directly and explicitly.
+  # =========================================================================
+  - id: MY-AGL-011
+    region: MY
+    lifecycle_stage: AGL
+    source_document_id: doc-my-agl-field-update-01
+    source_filename: MY_AGL_Field_Update_2025-07.pdf
+    section_path: "2. Threshold Revisions > 2.1 Lateral Obstacle Alert"
+    page_start: 4
+    page_end: 4
+    content_type: paragraph
+    document_date: 2025-07-22
+    text: >-
+      This paragraph from the July 2025 Malaysian After Go Live field update
+      revises a threshold set at launch. Following field reports of late
+      warnings in dense urban traffic, the Lateral Obstacle Alert trigger
+      distance is increased from 1.8 m to 2.5 m with immediate effect. The
+      Lateral Obstacle Alert now triggers at 2.5 m. This revision supersedes
+      the 1.8 m threshold published in section 4.2 of the Go Live ADAS
+      Threshold Specification, which no longer applies.
+    facts:
+      - source: {name: "Lateral Obstacle Alert", type: Capability}
+        relation: GOVERNED_BY
+        target: {name: "MY Alert Threshold Specification 4.2", type: Requirement}
+        fact: "The Lateral Obstacle Alert triggers at a distance of 2.5 m, increased from 1.8 m following field reports of late warnings in dense urban traffic."
+        supersedes: MY-GL-003
+
+  - id: MY-AGL-012
+    region: MY
+    lifecycle_stage: AGL
+    source_document_id: doc-my-agl-field-update-01
+    source_filename: MY_AGL_Field_Update_2025-07.pdf
+    section_path: "3. Roadmap > 3.1 Deferred Functions"
+    page_start: 6
+    page_end: 6
+    content_type: paragraph
+    document_date: 2025-07-22
+    text: >-
+      This paragraph updates the status of functions deferred at the
+      Malaysian launch. Side approach detection remains uncertified in
+      Malaysia. An evaluation of the Australian Side Approach Detection
+      implementation has been opened to assess whether the SRR-90 corner
+      radar can be homologated under MS 2593:2023. No launch date is
+      committed.
+    facts:
+      - source: {name: "Side Approach Detection", type: Capability}
+        relation: RELATED_TO
+        target: {name: "MS 2593:2023", type: Policy}
+        fact: "Side approach detection remains uncertified in Malaysia; an evaluation is open to assess whether the SRR-90 corner radar can be homologated under MS 2593:2023."
+
+  - id: MY-AGL-013
+    region: MY
+    lifecycle_stage: AGL
+    source_document_id: doc-my-agl-field-update-01
+    source_filename: MY_AGL_Field_Update_2025-07.pdf
+    section_path: "1. Summary"
+    page_start: 2
+    page_end: 2
+    content_type: paragraph
+    document_date: 2025-07-22
+    text: >-
+      This summary paragraph opens the Malaysian After Go Live field update
+      and states what the document supersedes. The MY AGL Field Update
+      2025-07 supersedes the threshold values in the MY Go Live ADAS
+      Threshold Specification v1.0. All other Go Live documentation remains
+      current. The update was issued by the Kuala Lumpur Validation Team on
+      22 July 2025.
+    facts:
+      - source: {name: "MY_AGL_Field_Update_2025-07.pdf", type: Document}
+        relation: SUPERSEDES
+        target: {name: "MY_GoLive_ADAS_Thresholds_v1.0.pdf", type: Document}
+        fact: "The MY AGL Field Update 2025-07 supersedes the threshold values in the MY Go Live ADAS Threshold Specification v1.0, issued by the Kuala Lumpur Validation Team on 22 July 2025."
+
+  # =========================================================================
+  # Australia — After Go Live
+  # =========================================================================
+  - id: AU-AGL-011
+    region: AU
+    lifecycle_stage: AGL
+    source_document_id: doc-au-agl-release-notes-01
+    source_filename: AU_AGL_Software_Release_Notes_R2.md
+    section_path: "## Release 2.4.0 > ### Detection"
+    page_start: 1
+    page_end: 1
+    content_type: paragraph
+    document_date: 2025-09-08
+    text: >-
+      This entry from the Australian After Go Live software release notes
+      records a functional extension. Software release 2.4.0 extends Side
+      Approach Detection to operate up to 80 km/h, raised from the 60 km/h
+      limit at Go Live. The extension applies to all Aruna X5-AU vehicles
+      with the SRR-90 corner radar and was validated under the existing ADR
+      108/00 approval.
+    facts:
+      - source: {name: "Software Release 2.4.0", type: Event}
+        relation: RELATED_TO
+        target: {name: "Side Approach Detection", type: Capability}
+        fact: "Software release 2.4.0 extends Side Approach Detection to operate up to 80 km/h, raised from the 60 km/h limit at Go Live."

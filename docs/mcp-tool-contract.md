@@ -228,8 +228,11 @@ contract:
 - An omitted `group_ids` is expanded server-side to the full `KNOWN_REGIONS` list. It is
   never passed to Graphiti as `null`, because `null` would search one arbitrary graph
   rather than all of them.
-- A cross-region search costs one query per region. `limit` is therefore per region in
-  `list_episodes`, and total-across-regions in the search tools after fusion.
+- A cross-region search costs one query per region, and graphiti merges the per-region
+  result sets. **`limit` is therefore per region, not a total** — in the search tools as
+  well as in `list_episodes`. A `limit: 3` across four regions can return up to 12 facts.
+  This is deliberate: capping the merged set would let one verbose region crowd the others
+  out, which is precisely the cross-region blindness the product exists to fix.
 - Regions in `KNOWN_REGIONS` with nothing ingested are skipped. Querying an empty graph
   fails on FalkorDB rather than returning nothing, so they are filtered out before the
   query is issued.

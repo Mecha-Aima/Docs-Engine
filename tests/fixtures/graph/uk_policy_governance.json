@@ -1,0 +1,23 @@
+{
+  "id": "uk-policy-governance",
+  "segment": {
+    "segment_id": "policy-7",
+    "text": "The UK support escalation process is governed by the Enterprise Customer Response Policy. Regional support managers own the process for client-impacting incidents.",
+    "content_type": "paragraph",
+    "section_path": "Policy > Escalation",
+    "page_range": [7, 7]
+  },
+  "contextual_blurb": "This UK policy section links support escalation to the governing customer response policy.",
+  "metadata": {
+    "source_document_id": "DOC-SUPPORT-UK-2025-POLICY",
+    "source_filename": "uk_support_policy.md",
+    "region": "UK",
+    "lifecycle_stage": "final",
+    "section_path": "Policy > Escalation",
+    "page_range": [7, 7],
+    "content_type": "paragraph"
+  },
+  "reference_time": "2025-01-10T00:00:00",
+  "expected_entities": ["Process", "Policy", "Organization", "Document"],
+  "expected_edges": ["GovernedBy", "OwnedBy", "MentionedIn"]
+}

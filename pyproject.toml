@@ -23,6 +23,8 @@ dependencies = [
     # LLM SDKs — both are core because which one is used is runtime config
     "anthropic>=0.121.0",
     "openai>=2.53.0",
+    "docling[vlm]>=2.118.1",
+    "gdown>=6.1.0",
 ]
 
 [project.optional-dependencies]
@@ -67,7 +69,10 @@ graph = [
     # Explicit pins for clarity and conflict-free resolution:
     "falkordb>=1.6.1",
     "neo4j>=6.2.0",       # DO NOT use the deprecated 'neo4j-driver' package
-    "redis>=8.0.0,<8.1.0",  # Upper bound is load-bearing — see note above
+    # Both the MCP and retrieval tracks hit this independently. Upper bound is
+    # load-bearing — see the note above. Raise it only after verifying that
+    # FalkorDriver(host=..., port=...) actually constructs.
+    "redis>=8.0.1,<8.1.0",
 ]
 
 # ---------------------------------------------------------------------------
@@ -96,8 +101,13 @@ dev = [
     "pytest-asyncio>=0.24.0",  # async test support
     "ruff>=0.9.0",             # linting + formatting
     "mypy>=1.14.0",            # type checking
-    "pyyaml>=6.0.0",           # eval/ fixtures (test_questions.yaml, spike chunks)
+    # PyYAML itself, not just its stubs. types-PyYAML below is mypy-only and
+    # installs no runtime module, so eval/test_questions.yaml (DOC-27), the
+    # DOC-25 tuning configs, and the Phase 0 spike chunks were all unreadable
+    # until this was added.
+    "PyYAML>=6.0.0",
     "types-PyYAML>=6.0.0",    # mypy stubs for yaml loading
+    "pypdf>=6.15.0",
 ]
 
 [build-system]

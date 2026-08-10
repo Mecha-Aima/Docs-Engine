@@ -1,107 +1,230 @@
 # Hand-written cross-region test question set  —  DOC-27
 # ==========================================================
-# Purpose: empirically validate retrieval quality BEFORE calling
-# the retrieval layer "done". Run these questions through
-# KnowledgeSearcher.search() (retrieval/search.py) and check that
-# the top-ranked results are correct.
+# Purpose: empirically validate retrieval quality before Epic 3 can be
+# called done. Every question is answerable from the committed synthetic
+# corpus (tests/fixtures/graph/*.json + eval/synthetic_data/episodes.json,
+# 13 episodes across AU/MY/UK/IN), so a run is scored against a fixed key
+# rather than by someone deciding after the fact what "correct" meant.
 #
-# This is a human-evaluated eval set, NOT a pytest test suite.
-# Pass/fail is human judgement, not assertion code.
-# That's why it lives in eval/ rather than tests/.
+# What changed from the template version
+# --------------------------------------
+# The first draft carried placeholder queries and one invented document
+# ID (DOC-SENSOR-AU-2024-GL-v2), which exists in no fixture — that question
+# could never have passed. Every query below now resolves to a real
+# segment, and each names the document and segment that answers it. That
+# is what lets DOC-28 compute recall@k and MRR automatically instead of by
+# eye.
 #
-# Format per question:
-#   id          — unique identifier (for tracking across runs)
-#   query       — the natural-language question as a user would ask it
-#   region      — which region's perspective the query comes from
-#   expected_answer_region — which region actually has the answer
-#   type        — "in_region" | "cross_region" | "negative"
-#   notes       — anything a reviewer needs to know
+# Scored against the graph, not against a module
+# ----------------------------------------------
+# Answers are identified by (source_document_id, segment_id), which come
+# from Epic 2's frozen episode contract — `name = "{source_document_id}:
+# {segment_id}"` in graph/mapper.py. Any retriever that can return edges
+# and their originating episodes can be scored against this file:
+# graphiti's own search_(), the DOC-39 fusion layer, or DOC-24's
+# KnowledgeSearcher once it is wired. The question set deliberately does
+# not name a caller, so it cannot be blocked by one.
 #
-# Phase 3 goal (implementation plan §9):
-#   All cross_region questions must surface results from the right
-#   region with is_cross_region=True in the top 3 results.
-#   Negative questions must return found=False (not hallucinate).
+# Format per question
+# -------------------
+#   id                          — stable identifier, referenced in DOC-28 output
+#   query                       — the question as a user would type it
+#   region                      — the region the asker belongs to
+#   expected_answer_region      — region holding the answer (null = nowhere)
+#   type                        — in_region | cross_region | negative | lexical
+#   expected_source_document_id — document that must appear in top results
+#   expected_segment_id         — segment within it; the scoring key
+#   must_not_outrank            — optional near-miss segments, written
+#                                 "<document_id>/<segment_id>". Ranking one of
+#                                 these above expected_segment_id is a failure
+#                                 even when the right segment appears lower.
+#   notes                       — what the question actually tests
 #
-# Add more questions as real documents are ingested — the set below
-# is a template. Replace placeholder text with real feature names from
-# actual documents once Phase 1 ingestion is complete.
+# Scoring contract for DOC-28
+# ---------------------------
+#   in_region / lexical : expected segment in top 3
+#   cross_region        : expected segment in top 3, and its group_id differs
+#                         from `region` (that difference IS the cross-region
+#                         signal — EntityEdge.group_id is a first-class field)
+#   negative            : nothing above the relevance floor; any hit on a
+#                         must_not_outrank segment is a false positive
+#
+# On cross_region questions `region` is deliberately NOT where the answer
+# lives. That mismatch is the entire use case: an agent in one region asks a
+# question whose honest answer sits in another region's paperwork.
 # ==========================================================
 
 questions:
-  # --- In-region questions (should find answer in the queried region) --------
+  # --- In-region: the answer is in the asker's own region ------------------
   - id: Q001
     query: "What are the sensor threshold specifications for obstacle detection?"
     region: AU
     expected_answer_region: AU
     type: in_region
+    expected_source_document_id: DOC-SENSOR-AU-2024-GL
+    expected_segment_id: section-4-3-table
     notes: >
-      Should return AU GL doc, table with sensor thresholds. Tests that
-      table-type segments are correctly ingested and retrievable.
+      The answering segment is a table (page 14): detection range 0.5m-4.0m,
+      closing speeds 8-60 km/h, 45-degree lateral angle, sub-200ms alert
+      latency. Tests that table segments survive ingestion and stay
+      retrievable — prose chunks are the easy case, tables are where
+      chunking usually breaks.
 
   - id: Q002
     query: "What is the process for post-launch feature certification?"
     region: UK
     expected_answer_region: UK
     type: in_region
+    expected_source_document_id: DOC-PROCESS-UK-2025-AGL
+    expected_segment_id: process-3
+    must_not_outrank:
+      - DOC-SUPPORT-UK-2025-POLICY/policy-7
     notes: >
-      Should return UK AGL doc. Tests that AGL lifecycle_stage filter works.
-
-  # --- Cross-region questions (THE key use case) ----------------------------
-  - id: Q003
-    query: "Can the system detect vehicles approaching from the side?"
-    region: MY
-    expected_answer_region: AU
-    type: cross_region
-    notes: >
-      The canonical example from the implementation plan §1.
-      MY has no direct documentation; AU has the full spec.
-      check_feature_exists() should return found=True,
-      in_requested_region=False, cross_region_note pointing to AU.
-      Replace "vehicles approaching from the side" with the real feature
-      name once AU documents are ingested.
-
-  - id: Q004
-    query: "Is proximity-based collision avoidance available in our product?"
-    region: IN
-    expected_answer_region: AU
-    type: cross_region
-    notes: >
-      Tests semantic (paraphrase) retrieval across regions.
-      "proximity-based collision avoidance" may not literally appear
-      in AU docs — semantic search must bridge the vocabulary gap.
-      See implementation plan §6 (why semantic fallback matters).
+      Answer spans pages 8-9 (the 20-working-day review window). UK holds a
+      second, unrelated policy document, so this also checks that the right
+      UK document wins rather than merely the right region.
 
   - id: Q005
     query: "What changed in the sensor specification after go-live?"
     region: AU
     expected_answer_region: AU
     type: in_region
+    expected_source_document_id: DOC-SENSOR-AU-2024-AGL
+    expected_segment_id: release-note-3
+    must_not_outrank:
+      - DOC-SENSOR-AU-2024-GL/section-4-3-table
     notes: >
-      Tests GL→AGL temporal supersession: should surface the AGL fact
-      as the current truth, with the GL fact visible as historical context.
-      Validates DOC-20 (temporal policy) is working correctly.
+      The numeric contradiction case: GL says the detection range is 4.0m,
+      the AGL release note revises it to 5.5m. Current truth is the AGL
+      fact, so the superseded GL table must not outrank it. This is the
+      question that fails loudly if GL->AGL supersession (DOC-20) is not
+      being honoured at retrieval time.
 
-  # --- Negative questions (system should NOT hallucinate) -------------------
+  # --- Cross-region: the honest answer is another region's paperwork -------
+  - id: Q003
+    query: "Can the system detect vehicles approaching from the side?"
+    region: MY
+    expected_answer_region: AU
+    type: cross_region
+    expected_source_document_id: DOC-SENSOR-AU-2024-GL
+    expected_segment_id: section-4-4
+    must_not_outrank:
+      - DOC-SENSOR-MY-2024-GL/feature-3
+      - DOC-SENSOR-MY-2024-GL/overview-1
+    notes: >
+      The canonical scenario from the implementation plan §1. MY documents
+      rear proximity alerts and puts forward and side approach detection
+      explicitly out of scope — so MY/feature-3 shares almost all of the
+      query's vocabulary while answering the opposite of what was asked.
+      A retriever that stops at the asker's own region returns a confident
+      wrong answer here. AU section-4-4 (proximity-based intersection
+      sensor) is the real one.
+
+  - id: Q004
+    query: "Is proximity-based collision avoidance available in our product?"
+    region: IN
+    expected_answer_region: AU
+    type: cross_region
+    expected_source_document_id: DOC-SENSOR-AU-2024-GL
+    expected_segment_id: section-4-4
+    must_not_outrank:
+      - DOC-SENSOR-IN-2025-GL/overview-1
+    notes: >
+      The paraphrase pair. AU writes "proximity-based intersection sensor";
+      UK writes "collision avoidance module" for the same capability;
+      neither uses the other's words. IN states side approach detection is
+      not part of its launch configuration, which is true for IN and
+      misleading as a final answer. Lexical search alone cannot bridge this
+      gap — if Q004 fails while Q003 passes, the semantic signal is
+      underweighted relative to lexical.
+    accepts_also:
+      # UK describes the same capability in different words; surfacing it
+      # instead of AU is a defensible answer, not a miss.
+      - DOC-SENSOR-UK-2025-AGL/update-11-2
+
+  # --- Negative control: the system must not invent an answer --------------
   - id: Q006
     query: "What is the battery replacement schedule for sensor modules?"
     region: MY
     expected_answer_region: null
     type: negative
+    must_not_outrank:
+      - DOC-SENSOR-AU-2024-AGL/maint-5
     notes: >
-      This topic should not exist in any region's documentation.
-      Expected: found=False across all regions.
-      If ANY result is returned, investigate whether it's a false positive
-      from semantic search being too broad.
+      No region documents batteries. The trap is deliberate: AU/maint-5 is
+      a real maintenance schedule (lens cleaning every 12 months, firmware
+      every 24) with no battery content at all, so semantic search set too
+      broad will happily return it. Expected result is nothing above the
+      floor. A hit on maint-5 is the specific false positive to watch,
+      and it is the evidence for raising sim_min_score.
 
-  # --- ID/code-based queries (tests lexical search, NOT semantic) -----------
+  # --- Lexical: alphanumeric codes, where embeddings are weakest -----------
   - id: Q007
-    query: "DOC-SENSOR-AU-2024-GL-v2"          # replace with a real doc ID
+    query: "DOC-SENSOR-AU-2024-GL"
+    region: AU
+    expected_answer_region: AU
+    type: lexical
+    expected_source_document_id: DOC-SENSOR-AU-2024-GL
+    expected_segment_id: section-4-3-table
+    notes: >
+      A bare document code, which is what the implementation plan flags as
+      a known risk (§10): embedding models handle part numbers and document
+      IDs measurably worse than prose, and enterprise corpora are full of
+      them. The previous draft asked for DOC-SENSOR-AU-2024-GL-v2, which is
+      not a real ID in any fixture. Any of this document's three segments
+      is a correct hit; section-4-3-table is recorded as the scoring key
+      because it carries the code most prominently.
+    accepts_also:
+      - DOC-SENSOR-AU-2024-GL/section-4-2
+      - DOC-SENSOR-AU-2024-GL/section-4-4
+
+  - id: Q008
+    query: "Which regions require side approach obstacle detection at launch?"
+    region: IN
+    expected_answer_region: IN
+    type: in_region
+    expected_source_document_id: DOC-SENSOR-IN-2025-GL
+    expected_segment_id: overview-1
+    notes: >
+      Added for DOC-27. The set had no question where a scoped, negative
+      statement is itself the correct answer — IN explicitly excludes side
+      approach detection from its launch configuration, and reporting that
+      exclusion is right, not a miss. Distinguishes "this region says no"
+      from "this region says nothing", which Q003 and Q006 do not separate
+      on their own.
+
+  - id: Q009
+    query: "Do driver assistance features need an audible alert, or is a visual warning enough?"
+    region: IN
+    expected_answer_region: IN
+    type: in_region
+    expected_source_document_id: DOC-SENSOR-IN-2025-GL
+    expected_segment_id: req-12
+    must_not_outrank:
+      - DOC-SENSOR-IN-2025-GL/overview-1
+    notes: >
+      Added for DOC-27. A compliance requirement rather than a product
+      capability: IN mandates an audible alert alongside any visual
+      warning. Two things this catches that no other question does — that
+      retrieval can pick the right segment *within* one document (req-12
+      over the more general overview-1), and that a regulatory obligation
+      is reachable at all. Every other question is about what a feature
+      does; this one is about what the law requires.
+
+  - id: Q010
+    query: "Does side approach detection cover cyclists?"
     region: AU
     expected_answer_region: AU
     type: in_region
+    expected_source_document_id: DOC-SENSOR-AU-2024-AGL
+    expected_segment_id: release-note-2
+    must_not_outrank:
+      - DOC-SENSOR-AU-2024-GL/section-4-4
     notes: >
-      Tests BM25/lexical search on document codes and IDs.
-      The implementation plan warns that LLMs are weak on alphanumeric codes
-      (§10, Known Risks). This question validates that lexical search
-      (not semantic) handles it correctly. If this fails, the lexical
-      weight in retrieval/tuning/weights.yaml needs to increase.
+      Added for DOC-27. The GL specification describes side approach
+      detection without mentioning cyclists; the AGL note expands it to
+      include them and explicitly supersedes the GL threshold statement.
+      Answering from GL alone gives a wrong "not covered". Q005 tests
+      supersession on a number (4.0m -> 5.5m); this tests it on scope,
+      where the superseding fact adds rather than replaces — the case a
+      retriever is likelier to get wrong.

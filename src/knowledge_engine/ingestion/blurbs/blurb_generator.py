@@ -1,0 +1,120 @@
+"""
+Contextual blurb generation (DOC-9).
+
+Each Segment gets a short 1-2 sentence blurb so that when Graphiti's
+extractor looks at the segment in isolation later, it still has enough
+context to know what it's about (which document/section it came from, what
+it's discussing) instead of e.g. a bare table with no idea what it's a
+table OF.
+
+Two modes:
+  - generate_blurb_heuristic(): free, instant, no LLM call — good enough to
+    get the pipeline working end-to-end and to unblock the DOC-11/12
+    orchestrator before an LLM budget/key is sorted out.
+  - BlurbGenerator: Leverages heavily cached OpenRouter/Anthropic calls 
+    for extremely cheap, production-ready Context Generation.
+"""
+
+from __future__ import annotations
+import os
+import asyncio
+import logging
+from pathlib import Path
+from typing import List, Dict, Any
+from openai import AsyncOpenAI
+from knowledge_engine.ingestion.segmentation.chunker import Segment, SegmentType
+
+logger = logging.getLogger(__name__)
+
+def generate_blurb_heuristic(segment: Segment, doc_title: str, preceding_heading: str = "") -> str:
+    """
+    No LLM needed. Builds a blurb from structural context alone.
+    """
+    where = f"\"{doc_title}\""
+    if preceding_heading and preceding_heading != segment.text.strip():
+        where += f", section \"{preceding_heading}\""
+
+    if segment.segment_type == SegmentType.TABLE:
+        return f"A table from {where}."
+    if segment.segment_type == SegmentType.FIGURE:
+        return f"A figure from {where}: {segment.text[:120]}"
+    if segment.segment_type == SegmentType.HEADING:
+        return f"Section heading from {where}."
+    
+    snippet = segment.text.strip().replace("\n", " ")[:100]
+    return f"From {where}: {snippet}{'...' if len(segment.text) > 100 else ''}"
+
+def generate_blurbs_for_document(segments: list[Segment], doc_title: str, use_llm: bool = False, llm_client=None) -> dict:
+    """Fallback dict builder for generic integration."""
+    blurbs = {}
+    current_heading = ""
+    for seg in segments:
+        if seg.segment_type == SegmentType.HEADING:
+            current_heading = seg.text.strip()
+        blurbs[seg.segment_id] = generate_blurb_heuristic(seg, doc_title, current_heading)
+    return blurbs
+
+class BlurbGenerator:
+    """
+    Contextual Blurb generator that leverages LLM prompt caching 
+    to situate segments within their parent document. (DOC-9)
+    Includes automatic fallback to NVIDIA NIM (FALLBACK_API_KEY) if rate limits occur.
+    """
+    def __init__(self, api_key: str = None, model: str = None):
+        from knowledge_engine.config import get_fallback_llm_client, get_llm_client, get_settings
+        
+        settings = get_settings()
+        self.primary_client = get_llm_client()
+        self.fallback_client = get_fallback_llm_client()
+        
+        self.primary_model = model or settings.llm_model or "openai/gpt-4o-mini"
+        self.fallback_model = settings.fallback_llm_model or "meta/llama-3.3-70b-instruct"
+        
+        prompt_path = Path(__file__).parent / "blurb_prompt.txt"
+        if prompt_path.exists():
+            with open(prompt_path, "r", encoding="utf-8") as f:
+                self.template = f.read()
+        else:
+            self.template = "Document: {{WHOLE_DOCUMENT}}\nChunk: {{CHUNK_TEXT}}\nWrite a 1-sentence context blurb."
+
+    async def _generate_single_blurb(self, chunk: Any, full_document_text: str) -> tuple[str, str]:
+        chunk_text = getattr(chunk, "text", "") if hasattr(chunk, "text") else chunk.get("text", "")
+        chunk_id = getattr(chunk, "segment_id", "Unknown") if hasattr(chunk, "segment_id") else chunk.get("id", "Unknown")
+        prompt = self.template.replace("{{WHOLE_DOCUMENT}}", full_document_text).replace("{{CHUNK_TEXT}}", chunk_text)
+        
+        # 1. Try primary client
+        try:
+            response = await self.primary_client.chat.completions.create(
+                model=self.primary_model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=150
+            )
+            blurb_text = response.choices[0].message.content.strip()
+            if blurb_text:
+                return (chunk_id, blurb_text)
+        except Exception as primary_err:
+            logger.warning(f"[BlurbGenerator] Primary LLM call failed for chunk {chunk_id} ({primary_err}). Attempting NVIDIA NIM fallback...")
+
+        # 2. Try NVIDIA NIM fallback client
+        try:
+            response = await self.fallback_client.chat.completions.create(
+                model=self.fallback_model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=150
+            )
+            blurb_text = response.choices[0].message.content.strip()
+            if blurb_text:
+                return (chunk_id, blurb_text)
+        except Exception as fallback_err:
+            logger.warning(f"[BlurbGenerator] Fallback NVIDIA NIM call failed for chunk {chunk_id} ({fallback_err}). Using structural heuristic fallback.")
+
+        # 3. Final structural heuristic fallback
+        heuristic_blurb = generate_blurb_heuristic(chunk, doc_title=chunk_id)
+        return (chunk_id, heuristic_blurb)
+
+    async def generate_blurbs(self, chunks: List[Any], full_document_text: str) -> Dict[str, str]:
+        tasks = [self._generate_single_blurb(chunk, full_document_text) for chunk in chunks]
+        results = await asyncio.gather(*tasks)
+        return dict(results)

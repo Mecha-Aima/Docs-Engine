@@ -57,8 +57,18 @@ GraphBackend = Literal["falkordb", "neo4j"]
 class Settings(BaseSettings):
     """Environment-backed settings, loaded once per process."""
 
+    # Reading `infra/.env.example` as a fallback comes from the retrieval
+    # track: with no real `.env` present the committed defaults still load, so
+    # a fresh clone can import this module without a setup step.
+    #
+    # ORDER IS LOAD-BEARING AND COUNTERINTUITIVE. pydantic-settings gives the
+    # LAST file priority, so `(".env", "infra/.env.example")` — the obvious
+    # reading — makes the example file win, and every developer with a real
+    # key silently authenticates with `LLM_API_KEY=your_api_key_here`. The
+    # symptom is a 401 from the provider while `.env` plainly contains a valid
+    # key. The example must come first so `.env` overrides it.
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=("infra/.env.example", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -74,13 +84,20 @@ class Settings(BaseSettings):
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
     neo4j_password: str = "changeme"
+    neo4j_database: str = "neo4j"
 
     # --- LLM provider (DOC-32) ---------------------------------------------
     llm_provider: str = "openrouter"
-    llm_model: str = "openai/gpt-4o-mini"
+    llm_model: str = "google/gemini-2.5-flash-lite"
     llm_api_key: str = ""
     llm_base_url: str | None = None
     llm_batch_mode: bool = True
+
+    # Secondary provider used by the ingestion track's blurb generator when
+    # the primary rate-limits (DOC-9). See `get_fallback_llm_client`.
+    fallback_api_key: str = ""
+    fallback_base_url: str = "https://integrate.api.nvidia.com/v1"
+    fallback_llm_model: str = "meta/llama-3.3-70b-instruct"
     # How structured extraction output is requested from OpenAI-compatible
     # passthrough providers (OpenRouter, NVIDIA NIM, DeepSeek). None = choose
     # automatically; see `build_llm_client`. Ignored by the native
@@ -102,19 +119,44 @@ class Settings(BaseSettings):
     # complex-typed field before validators run, so the documented
     # `KNOWN_REGIONS=AU,MY,UK,IN` form in .env.example raises a
     # JSONDecodeError at import time instead of reaching `_split_regions`.
+    #
+    # The wider default list comes from the retrieval track, which needs
+    # continent/global buckets as well as country codes. "IN" is deliberately
+    # absent — see `_warn_on_unsafe_region_codes`.
     known_regions: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["AU", "MY", "UK", "IND"]
+        default_factory=lambda: [
+            "AU",
+            "MY",
+            "UK",
+            "IND",
+            "US",
+            "EU",
+            "NA",
+            "OC",
+            "GLOBAL",
+            "NORTH_AMERICA",
+            "EUROPE",
+            "OCEANIA",
+        ]
     )
 
     # --- Governance (DOC-22) ------------------------------------------------
     governance_log_path: str = "eval/governance_log.jsonl"
+    merge_review_queue_path: str = "eval/merge_review_queue.jsonl"
 
     @field_validator("known_regions", mode="before")
     @classmethod
     def _split_regions(cls, value: Any) -> Any:
-        """Accept `KNOWN_REGIONS=AU,MY,UK,IND` as well as a JSON list."""
+        """
+        Accept `KNOWN_REGIONS=AU,MY,UK,IND` as well as a JSON list.
+
+        Codes are upper-cased so that a region typed as "my" in one place and
+        "MY" in another does not become two graph partitions.
+        """
         if isinstance(value, str):
-            return [part.strip() for part in value.split(",") if part.strip()]
+            return [part.strip().upper() for part in value.split(",") if part.strip()]
+        if isinstance(value, list | tuple):
+            return [str(part).strip().upper() for part in value if str(part).strip()]
         return value
 
     @field_validator("known_regions", mode="after")
@@ -523,4 +565,38 @@ def get_llm_client() -> Any:
     import openai
 
     base_url = settings.llm_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
-    return openai.AsyncOpenAI(api_key=settings.llm_api_key, base_url=base_url)
+    # AsyncOpenAI refuses to construct with an empty api_key, which would turn a
+    # missing-credentials config error into an import-time crash for callers
+    # that only wanted to build the object. Let the 401 happen at call time,
+    # where it is attributable.
+    return openai.AsyncOpenAI(api_key=settings.llm_api_key or "missing-api-key", base_url=base_url)
+
+
+@lru_cache(maxsize=1)
+def get_fallback_llm_client() -> Any:
+    """
+    Return the secondary LLM client used when the primary rate-limits.
+
+    Required by `ingestion/blurbs/blurb_generator.py` (DOC-9), which retries a
+    failed blurb call against a different provider rather than dropping the
+    blurb — a chunk that reaches the graph without one extracts measurably
+    worse (implementation plan §3.3).
+
+    Defaults to NVIDIA NIM via FALLBACK_API_KEY. It deliberately does not fall
+    back to the primary client: a fallback that shares the primary's quota is
+    not a fallback. If FALLBACK_API_KEY is unset the client still constructs
+    and fails at call time, so the caller's own error handling decides what to
+    do rather than the process failing at startup.
+    """
+    import openai
+
+    settings = get_settings()
+    if not settings.fallback_api_key:
+        logger.info(
+            "FALLBACK_API_KEY is not set; blurb generation has no second provider to "
+            "retry against if the primary rate-limits."
+        )
+    return openai.AsyncOpenAI(
+        api_key=settings.fallback_api_key or "missing-fallback-api-key",
+        base_url=settings.fallback_base_url,
+    )

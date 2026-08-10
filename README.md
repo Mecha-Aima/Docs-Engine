@@ -109,21 +109,56 @@ Coordinate changes there — it is the highest merge-conflict risk in the whole 
 
 **`graphiti-core[falkordb]` + `neo4j`:** Installing both is safe — no version conflict. The `neo4j` driver is a hard dep of `graphiti-core` base regardless of which backend you use; `falkordb` uses a different socket protocol.
 
-**`redis` version:** `falkordb>=1.6.1` requires `redis>=7.1.0`. The old `redis<6.0` constraint was from an older embedded-mode driver and no longer applies to the client-mode setup we use. `redis 8.x` works fine.
+**`redis` version:** must be `>=8.0.0,<8.1.0`. The upper bound is load-bearing, not
+caution: `redis 8.1.0` and `falkordb 1.6.2` cannot open a connection at all
+(`TypeError: Redis.__init__() got an unexpected keyword argument 'himport_registry'`).
+Found during the Phase 0 spike — see [`eval/extraction_spike/spike_results.md`](eval/extraction_spike/spike_results.md)
+for the diagnosis.
 
 **Security:** Use `graphiti-core>=0.28.2`. Earlier versions have CVE-2026-32247 (Cypher injection vulnerability).
 
 **Docker + FalkorDB:** The official `zepai/graphiti-mcp` Docker image defaults to Neo4j and has known instability with FalkorDB env vars (open GitHub issues as of mid-2026). Run Graphiti as a local Python process (`uv run python -m knowledge_engine.mcp.server`) pointing at a standalone FalkorDB Docker container instead of using the official Graphiti image.
 
+**Graphiti's MCP server is not importable.** It is not in the `graphiti-core` PyPI package
+— it ships as a standalone app in their GitHub repo. `knowledge_engine.mcp.server` builds
+the equivalent tool surface directly on `graphiti-core`; see
+[`docs/mcp-tool-contract.md`](docs/mcp-tool-contract.md) §"Not implemented" and
+`mcp/server.py` for why.
+
+**Regions are separate graphs on FalkorDB.** A Graphiti `group_id` is not a property
+filter — it is a distinct FalkorDB graph, and `group_ids=None` searches only one of them.
+Anything querying the graph directly must account for this; `mcp/handlers.py` already does.
+Details in the spike results.
+
 ---
 
-## Phase 0 — Do This First
+## Phase 0 — Done (read the results before building on the graph)
 
-Before building any ingestion pipeline, complete the Phase 0 spike in `eval/extraction_spike/`.
-See that folder's `README.md` for instructions. The spike validates:
+The Phase 0 spike has been run. **Verdict: proceed with Graphiti**, with four corrections
+to the implementation plan's assumptions — two of which would otherwise have produced
+silently wrong answers rather than errors.
 
-1. FalkorDB + Graphiti connect and exchange data correctly
-2. `group_id` (region) querying works as documented
-3. A GL→AGL temporal contradiction triggers correct supersession
+Read [`eval/extraction_spike/spike_results.md`](eval/extraction_spike/spike_results.md)
+before writing code against the graph. Re-run it any time:
 
-**Do not skip this.** If something in Graphiti's behaviour doesn't hold on real data, it is far better to discover it before the full pipeline is built.
+```bash
+docker compose -f infra/docker-compose.yml up -d falkordb
+
+uv run python eval/extraction_spike/spike.py --mode offline --clear   # no API key, no cost
+uv run python eval/extraction_spike/spike.py --mode live --clear      # real extraction
+```
+
+Offline mode currently passes 18/18 checks. Extraction quality and Graphiti's *automatic*
+temporal invalidation still need one live run with an `LLM_API_KEY` — see "What is still
+open" in the results.
+
+## MCP Server
+
+```bash
+uv run python -m knowledge_engine.mcp.server        # stdio
+```
+
+Seven tools: `search_facts`, `search_entities`, `get_entity`, `list_episodes`,
+`add_episode`, `delete_episode`, `graph_status`. Every fact comes back with its source
+document, region, and lifecycle stage. Full contract in
+[`docs/mcp-tool-contract.md`](docs/mcp-tool-contract.md).

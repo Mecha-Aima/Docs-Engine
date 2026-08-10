@@ -1,0 +1,209 @@
+[
+  {
+    "id": "au-gl-sensor-thresholds",
+    "segment": {
+      "segment_id": "section-4-3-table",
+      "text": "Sensor threshold specification for the proximity sensor capability. Detection range: 0.5m to 4.0m. Minimum closing speed for alert: 8 km/h. Maximum closing speed for reliable detection: 60 km/h. Lateral detection angle: 45 degrees from centreline. Alert latency target: under 200 milliseconds. These thresholds apply to the AU go-live configuration of the Mobility Platform.",
+      "content_type": "table",
+      "section_path": "Chapter 4 > Section 4.3 > Threshold Table",
+      "page_range": [14, 14]
+    },
+    "contextual_blurb": "This table is from the AU GL specification, section 4.3, describing sensor threshold values for the proximity sensor capability.",
+    "metadata": {
+      "source_document_id": "DOC-SENSOR-AU-2024-GL",
+      "source_filename": "au_gl_obstacle_detection.md",
+      "region": "AU",
+      "lifecycle_stage": "GL",
+      "section_path": "Chapter 4 > Section 4.3 > Threshold Table",
+      "page_range": [14, 14],
+      "content_type": "table"
+    },
+    "reference_time": "2024-03-01T00:00:00",
+    "covers_questions": ["Q001", "Q007"],
+    "notes": "Table-type segment. Q001 asks for sensor thresholds in AU. Q007 tests lexical retrieval of the document ID itself."
+  },
+  {
+    "id": "au-gl-proximity-intersection-sensor",
+    "segment": {
+      "segment_id": "section-4-4",
+      "text": "The proximity-based intersection sensor monitors the left and right approach corridors during low-speed maneuvers at junctions. When another vehicle enters the monitored corridor, the system raises a side-approach warning to the driver. This sensor is the AU implementation of side approach obstacle detection on the Mobility Platform.",
+      "content_type": "paragraph",
+      "section_path": "Chapter 4 > Section 4.4",
+      "page_range": [15, 16]
+    },
+    "contextual_blurb": "This section is from the AU GL specification, section 4.4, naming the proximity-based intersection sensor that implements side approach obstacle detection.",
+    "metadata": {
+      "source_document_id": "DOC-SENSOR-AU-2024-GL",
+      "source_filename": "au_gl_obstacle_detection.md",
+      "region": "AU",
+      "lifecycle_stage": "GL",
+      "section_path": "Chapter 4 > Section 4.4",
+      "page_range": [15, 16],
+      "content_type": "paragraph"
+    },
+    "reference_time": "2024-03-01T00:00:00",
+    "covers_questions": ["Q003", "Q004"],
+    "notes": "Half of the canonical paraphrase pair. AU calls it 'proximity-based intersection sensor'. Pairs with uk-agl-collision-avoidance-module."
+  },
+  {
+    "id": "uk-agl-collision-avoidance-module",
+    "segment": {
+      "segment_id": "update-11-2",
+      "text": "The collision avoidance module provides side-detection capability for blind-spot scenarios. It was added to the UK configuration after initial launch to cover vehicles approaching from the left or right during junction maneuvers. Functionally this matches the side approach detection behaviour already specified in other regions.",
+      "content_type": "paragraph",
+      "section_path": "AGL Updates > Collision Avoidance",
+      "page_range": [4, 5]
+    },
+    "contextual_blurb": "This section is from the UK AGL update, describing the collision avoidance module's side-detection capability added after initial launch.",
+    "metadata": {
+      "source_document_id": "DOC-SENSOR-UK-2025-AGL",
+      "source_filename": "uk_agl_collision_avoidance.md",
+      "region": "UK",
+      "lifecycle_stage": "AGL",
+      "section_path": "AGL Updates > Collision Avoidance",
+      "page_range": [4, 5],
+      "content_type": "paragraph"
+    },
+    "reference_time": "2025-02-20T00:00:00",
+    "covers_questions": ["Q003", "Q004"],
+    "notes": "Other half of the paraphrase pair. UK calls the same capability 'collision avoidance module'. Cross-region entity resolution target (DOC-21)."
+  },
+  {
+    "id": "uk-agl-feature-certification",
+    "segment": {
+      "segment_id": "process-3",
+      "text": "Post-launch feature certification requires that any capability added after go-live is submitted for regional conformance review before it is enabled for customers. The regional compliance team owns the certification process and must sign off within 20 working days. Certification evidence is retained against the originating release note.",
+      "content_type": "paragraph",
+      "section_path": "AGL Process > Certification",
+      "page_range": [8, 9]
+    },
+    "contextual_blurb": "This section is from the UK AGL process handbook, describing the post-launch feature certification workflow.",
+    "metadata": {
+      "source_document_id": "DOC-PROCESS-UK-2025-AGL",
+      "source_filename": "uk_agl_certification_process.md",
+      "region": "UK",
+      "lifecycle_stage": "AGL",
+      "section_path": "AGL Process > Certification",
+      "page_range": [8, 9],
+      "content_type": "paragraph"
+    },
+    "reference_time": "2025-03-05T00:00:00",
+    "covers_questions": ["Q002"],
+    "notes": "Q002 in-region UK AGL question. Tests that lifecycle_stage=AGL content is retrievable within its own region."
+  },
+  {
+    "id": "in-gl-platform-overview",
+    "segment": {
+      "segment_id": "overview-1",
+      "text": "The IN go-live overview describes the Mobility Platform rollout for the India region, covering driver alerts, dashboard notifications, and parking assistance. Side approach obstacle detection is not part of the India launch configuration and is not documented in this specification.",
+      "content_type": "paragraph",
+      "section_path": "Overview",
+      "page_range": [1, 3]
+    },
+    "contextual_blurb": "This IN GL overview provides India launch context for the Mobility Platform and explicitly excludes side approach obstacle detection.",
+    "metadata": {
+      "source_document_id": "DOC-SENSOR-IN-2025-GL",
+      "source_filename": "in_gl_platform_overview.md",
+      "region": "IN",
+      "lifecycle_stage": "GL",
+      "section_path": "Overview",
+      "page_range": [1, 3],
+      "content_type": "paragraph"
+    },
+    "reference_time": "2025-01-15T00:00:00",
+    "covers_questions": ["Q004"],
+    "notes": "Q004 asks from region IN. This gives IN a real partition so the cross-region fallback has somewhere to start from and legitimately miss."
+  },
+  {
+    "id": "in-gl-regulatory-requirement",
+    "segment": {
+      "segment_id": "req-12",
+      "text": "All driver assistance capabilities released in the India region must comply with the national road safety notification standard, which mandates an audible alert in addition to any visual warning. This requirement is mandatory for go-live and is owned by the regional compliance organization.",
+      "content_type": "paragraph",
+      "section_path": "Requirements > Safety",
+      "page_range": [11, 11]
+    },
+    "contextual_blurb": "This IN GL requirements section states the mandatory audible-alert safety requirement governing driver assistance capabilities in India.",
+    "metadata": {
+      "source_document_id": "DOC-SENSOR-IN-2025-GL",
+      "source_filename": "in_gl_platform_overview.md",
+      "region": "IN",
+      "lifecycle_stage": "GL",
+      "section_path": "Requirements > Safety",
+      "page_range": [11, 11],
+      "content_type": "paragraph"
+    },
+    "reference_time": "2025-01-15T00:00:00",
+    "covers_questions": [],
+    "notes": "Exercises Requirement + Policy + GovernedBy edge types so the probe sees more than one edge shape."
+  },
+  {
+    "id": "au-agl-maintenance-schedule",
+    "segment": {
+      "segment_id": "maint-5",
+      "text": "Scheduled maintenance for sensor modules covers lens cleaning every 12 months and firmware revalidation every 24 months. Module housings are inspected for water ingress during annual service. No component replacement is scheduled within the supported service life.",
+      "content_type": "paragraph",
+      "section_path": "AGL Updates > Maintenance",
+      "page_range": [6, 7]
+    },
+    "contextual_blurb": "This AGL maintenance section from AU describes the scheduled service intervals for sensor modules.",
+    "metadata": {
+      "source_document_id": "DOC-SENSOR-AU-2024-AGL",
+      "source_filename": "au_agl_obstacle_detection_update.md",
+      "region": "AU",
+      "lifecycle_stage": "AGL",
+      "section_path": "AGL Updates > Maintenance",
+      "page_range": [6, 7],
+      "content_type": "paragraph"
+    },
+    "reference_time": "2024-08-15T00:00:00",
+    "covers_questions": ["Q006"],
+    "notes": "Deliberate near-miss distractor for Q006 (battery replacement schedule). Semantically close to 'maintenance schedule' but says nothing about batteries. If Q006 returns this as a confident hit, semantic search is too broad."
+  },
+  {
+    "id": "my-gl-parking-assistance",
+    "segment": {
+      "segment_id": "feature-3",
+      "text": "The Malaysia launch configuration includes parking assistance with rear proximity alerts. The system warns the driver when a stationary obstacle is detected behind the vehicle during reverse maneuvers. Forward and side approach detection are out of scope for this release.",
+      "content_type": "paragraph",
+      "section_path": "Features > Parking",
+      "page_range": [4, 5]
+    },
+    "contextual_blurb": "This MY GL section describes parking assistance and rear proximity alerts in the Malaysia launch configuration.",
+    "metadata": {
+      "source_document_id": "DOC-SENSOR-MY-2024-GL",
+      "source_filename": "my_gl_driver_alerts.md",
+      "region": "MY",
+      "lifecycle_stage": "GL",
+      "section_path": "Features > Parking",
+      "page_range": [4, 5],
+      "content_type": "paragraph"
+    },
+    "reference_time": "2024-04-01T00:00:00",
+    "covers_questions": ["Q003"],
+    "notes": "Gives MY a genuine near-miss: rear proximity detection exists, side approach does not. Q003 must not settle for this."
+  },
+  {
+    "id": "au-agl-cyclist-supersession",
+    "segment": {
+      "segment_id": "release-note-3",
+      "text": "Following the post-launch review, the side approach detection range for the proximity sensor capability is revised from 4.0m to 5.5m and now includes cyclists as detectable objects. This AGL revision supersedes the detection range stated in the AU GL threshold table.",
+      "content_type": "paragraph",
+      "section_path": "AGL Updates > Sensor Behavior",
+      "page_range": [4, 5]
+    },
+    "contextual_blurb": "This AGL update from AU revises the proximity sensor detection range after go-live and supersedes the earlier GL threshold value.",
+    "metadata": {
+      "source_document_id": "DOC-SENSOR-AU-2024-AGL",
+      "source_filename": "au_agl_obstacle_detection_update.md",
+      "region": "AU",
+      "lifecycle_stage": "AGL",
+      "section_path": "AGL Updates > Sensor Behavior",
+      "page_range": [4, 5],
+      "content_type": "paragraph"
+    },
+    "reference_time": "2024-08-15T00:00:00",
+    "covers_questions": ["Q005"],
+    "notes": "Direct numeric contradiction with au-gl-sensor-thresholds (4.0m vs 5.5m) on the same capability. This is the GL->AGL supersession probe: the GL edge should end up with a closed validity window."
+  }
+]

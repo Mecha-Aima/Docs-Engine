@@ -4,111 +4,269 @@ ingestion/pipeline.py  —  DOC-11, DOC-12
 The top-level ingestion orchestrator: wires parsing → segmentation →
 blurb generation → metadata tagging → Graphiti episode submission into
 one callable entry point.
-
-The public API is a single function: add_episode(). Everything else in
-this folder is implementation detail that pipeline.py composes.
-
-Owner: teammate assigned to DOC-11 and DOC-12.
-Epic:  Ingestion (DOC-7 through DOC-13)
-
-What belongs here
------------------
-- add_episode(file_path, region, lifecycle_stage, graphiti_client)
-    orchestrates all ingestion steps for one document and submits every
-    resulting segment as a Graphiti episode
-- Idempotency guard: check whether a source_document_id has already been
-  ingested (query Graphiti's episode store by source ID); skip or update
-  rather than duplicating (DOC-12)
-- Async / batch support: all LLM calls (blurbs) and Graphiti add_episode()
-  calls should be awaitable; use asyncio.gather() where steps are independent
-  across segments
-- Error handling: a parsing failure on one document must not abort the
-  entire batch run; log and continue; emit structured failure records
-- Progress logging: emit structured log lines (JSON) so an operator can
-  tail ingestion without reading Python tracebacks
-
-What does NOT belong here
---------------------------
-- Any Docling API surface   → parsing/
-- Any chunking decisions    → segmentation/
-- Blurb prompt engineering  → blurbs/
-- Metadata field logic      → metadata.py
-- Graph schema decisions    → graph/
-
-Graphiti add_episode() signature reference
-------------------------------------------
-    await graphiti.add_episode(
-        name=str,               # human-readable episode label
-        episode_body=str,       # blurb + segment text concatenated
-        source=EpisodeType.text,
-        source_description=str, # short description shown in graph UI
-        group_id=str,           # ← encode REGION here (e.g. "AU", "MY")
-        reference_time=datetime,
-        entity_types=dict,      # ← pass your EntityConfig from graph/schema/
-        # Additional metadata goes into episode properties; check Graphiti
-        # docs for the correct kwarg name in your installed version.
-    )
-
-Key references
---------------
-- Graphiti add_episode docs: https://help.getzep.com/graphiti
-- Implementation plan §4, §8.2
-- DOC-11, DOC-12 acceptance criteria
 """
 
-from pathlib import Path
+from __future__ import annotations
 
-# ---------------------------------------------------------------------------
-# TODO (DOC-11): Implement add_document()  ← top-level entry point
-# ---------------------------------------------------------------------------
-# This function should be importable by any CLI, scheduler, or test:
-#
-#   from knowledge_engine.ingestion.pipeline import add_document
-#   await add_document(path=Path("specs/AU_GL_sensor.pdf"),
-#                      region="AU",
-#                      lifecycle_stage="GL",
-#                      graphiti_client=client)
-#
-# Internally it should call, in order:
-#   1. parsing.parse_document(path)         → DoclingResult
-#   2. segmentation.segment(result)         → list[Segment]
-#   3. blurbs.generate_blurbs(segments)     → list[BlurbedSegment]
-#   4. metadata.build_metadata_tag(...)     → MetadataTag per segment
-#   5. graphiti_client.add_episode(...)     for each BlurbedSegment
-# ---------------------------------------------------------------------------
+import asyncio
+import logging
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from knowledge_engine.config import get_graphiti_client
+from knowledge_engine.graph.schema import (
+    get_edge_type_map,
+    get_edge_types,
+    get_entity_types,
+)
+from knowledge_engine.ingestion.blurbs.blurb_generator import (
+    BlurbGenerator,
+    generate_blurbs_for_document,
+)
+from knowledge_engine.ingestion.manifest import (
+    calculate_sha256,
+    infer_metadata_from_path,
+    scan_and_generate_manifest,
+)
+from knowledge_engine.ingestion.metadata import Episode, build_episodes
+from knowledge_engine.ingestion.parsing.parser import DoclingParser
+from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter
+
+logger = logging.getLogger(__name__)
+
+# Cache of ingested document SHA256 hashes to prevent redundant processing (DOC-12)
+_INGESTED_HASH_CACHE: set[str] = set()
+
+# Cache schema lookups (DOC-OPT-INGEST)
+_ENTITY_TYPES_CACHE = None
+_EDGE_TYPES_CACHE = None
+_EDGE_TYPE_MAP_CACHE = None
+
+def _get_cached_entity_types():
+    global _ENTITY_TYPES_CACHE
+    if _ENTITY_TYPES_CACHE is None:
+        _ENTITY_TYPES_CACHE = get_entity_types()
+    return _ENTITY_TYPES_CACHE
+
+def _get_cached_edge_types():
+    global _EDGE_TYPES_CACHE
+    if _EDGE_TYPES_CACHE is None:
+        _EDGE_TYPES_CACHE = get_edge_types()
+    return _EDGE_TYPES_CACHE
+
+def _get_cached_edge_type_map():
+    global _EDGE_TYPE_MAP_CACHE
+    if _EDGE_TYPE_MAP_CACHE is None:
+        _EDGE_TYPE_MAP_CACHE = get_edge_type_map()
+    return _EDGE_TYPE_MAP_CACHE
+
+
+def _get_episode_type() -> Any:
+    """Helper to safely import EpisodeType from graphiti_core."""
+    try:
+        from graphiti_core.nodes import EpisodeType
+        return EpisodeType.text
+    except Exception:
+        return "text"
+
+
+async def _is_already_ingested(
+    source_document_id: str,
+    file_hash: str,
+    graphiti_client: Any = None,
+    force: bool = False,
+) -> bool:
+    """
+    Check whether a document (by ID or SHA256 hash) has already been ingested. (DOC-12)
+    """
+    if force:
+        return False
+
+    if file_hash in _INGESTED_HASH_CACHE:
+        logger.info(f"[Idempotency] Document '{source_document_id}' (hash: {file_hash[:8]}...) already ingested in session cache. Skipping.")
+        return True
+
+    if graphiti_client is not None:
+        try:
+            # Query graphiti for existing episodes matching this source document ID
+            if hasattr(graphiti_client, "get_episodes"):
+                existing = await graphiti_client.get_episodes(source=source_document_id)
+                if existing:
+                    _INGESTED_HASH_CACHE.add(file_hash)
+                    logger.info(f"[Idempotency] Found {len(existing)} existing episodes for '{source_document_id}' in Graphiti. Skipping.")
+                    return True
+        except Exception as e:
+            logger.debug(f"[Idempotency] Episode store query check failed (will proceed with ingestion): {e}")
+
+    return False
 
 
 async def add_document(
-    file_path: Path,
-    region: str,
-    lifecycle_stage: str,
-    # TODO (DOC-11): add graphiti_client: Graphiti parameter once
-    # config.py's get_graphiti_client() is stable
-) -> None:
+    file_path: str | Path,
+    region: str | None = None,
+    lifecycle_stage: str | None = None,
+    graphiti_client: Any = None,
+    use_llm_blurbs: bool = True,
+    force: bool = False,
+    extra_metadata: dict[str, Any] | None = None,
+) -> list[Episode]:
     """
-    Full ingestion pipeline for a single document.
+    Full ingestion pipeline for a single document. (DOC-11)
 
     Parses, segments, generates blurbs, tags metadata, and submits
     all resulting episodes to Graphiti.
     """
-    # TODO (DOC-11): implement
-    raise NotImplementedError
+    path = Path(file_path).resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"Document file not found: {path}")
+
+    source_doc = path.name
+    base_dir = path.parent
+    inferred = infer_metadata_from_path(path, base_dir)
+
+    final_region = region or inferred.get("region") or "GLOBAL"
+    final_stage = lifecycle_stage or inferred.get("lifecycle_stage") or "FINAL"
+    file_hash = calculate_sha256(path)
+
+    # Check idempotency guard
+    if await _is_already_ingested(source_doc, file_hash, graphiti_client=graphiti_client, force=force):
+        return []
+
+    # 1. Parse document using layout-aware Docling parser
+    print(f"[Ingestion] Parsing document: {path.name}", flush=True)
+    logger.info(f"[Ingestion] Parsing document: {path.name}")
+    parser = DoclingParser(ocr_enabled=False)
+    conversion_result = parser.parse(path)
+    docling_doc = conversion_result.document
+
+    # 2. Segment document along structural boundaries
+    print(f"[Ingestion] Segmenting layout for: {path.name}", flush=True)
+    logger.info(f"[Ingestion] Segmenting layout for: {path.name}")
+    segmenter = LayoutSegmenter()
+    segments = segmenter.segment(docling_doc, doc_id=path.stem)
+
+    if not segments:
+        print(f"[Ingestion] Warning: No valid segments extracted from: {path.name}", flush=True)
+        logger.warning(f"[Ingestion] No valid segments extracted from: {path.name}")
+        return []
+
+    # 3. Generate contextual blurbs
+    blurbs: dict[str, str] = {}
+    if use_llm_blurbs:
+        try:
+            blurb_gen = BlurbGenerator()
+            # Extract full doc text for context
+            full_text = getattr(docling_doc, "export_to_markdown", lambda: "")() or "\n".join(s.text for s in segments)
+            blurbs = await blurb_gen.generate_blurbs(segments, full_text)
+        except Exception as e:
+            logger.warning(f"[Ingestion] LLM blurb generation failed ({e}). Falling back to structural heuristic blurbs.")
+            blurbs = generate_blurbs_for_document(segments, doc_title=path.stem)
+    else:
+        blurbs = generate_blurbs_for_document(segments, doc_title=path.stem)
+
+    # 4. Package metadata & build episodes
+    extra = {**(inferred.get("extra") or {}), **(extra_metadata or {}), "file_hash": file_hash}
+    episodes = build_episodes(
+        segments,
+        source_doc=source_doc,
+        blurbs_by_segment_id=blurbs,
+        region=final_region,
+        gl_agl_stage=final_stage,
+        extra=extra,
+    )
+
+    # 5. Submit episodes to Graphiti client if provided
+    client = graphiti_client
+    if client is None:
+        try:
+            client = get_graphiti_client()
+        except Exception:
+            client = None
+
+    if client is not None:
+        print(f"[Ingestion] Submitting {len(episodes)} episodes to Graphiti (region: {final_region})...", flush=True)
+        logger.info(f"[Ingestion] Submitting {len(episodes)} episodes to Graphiti (region: {final_region})...")
+        entity_types = _get_cached_entity_types()
+        edge_types = _get_cached_edge_types()
+        edge_type_map = _get_cached_edge_type_map()
+        ep_type = _get_episode_type()
+
+        for ep in episodes:
+            try:
+                ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
+                ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
+
+                await client.add_episode(
+                    name=ep.episode_id,
+                    episode_body=f"{ep.blurb}\n\n{ep.content}".strip(),
+                    source=ep_type,
+                    source_description=f"{ep.metadata.region} {ep.metadata.gl_agl_stage} segment",
+                    group_id=ep.metadata.region or "GLOBAL",
+                    reference_time=ref_time,
+                    entity_types=entity_types,
+                    edge_types=edge_types,
+                    edge_type_map=edge_type_map,
+                )
+            except Exception as e:
+                logger.error(f"[Ingestion] Failed to submit episode '{ep.episode_id}': {e}")
+
+    _INGESTED_HASH_CACHE.add(file_hash)
+    print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} episodes).", flush=True)
+    logger.info(f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} episodes).")
+    return episodes
 
 
-# ---------------------------------------------------------------------------
-# TODO (DOC-12): Implement idempotency check
-# ---------------------------------------------------------------------------
-# Before calling graphiti.add_episode(), check whether an episode with this
-# source_document_id already exists. If it does:
-#   - If the file mtime has not changed: skip silently and log.
-#   - If the file mtime HAS changed: invalidate old episodes and re-ingest.
-# This prevents duplicate nodes in the graph if the pipeline is re-run
-# (which will happen constantly during development).
-# ---------------------------------------------------------------------------
+async def add_corpus(
+    intake_dir: str | Path,
+    graphiti_client: Any = None,
+    use_llm_blurbs: bool = True,
+    concurrency_limit: int = 2,
+) -> dict[str, Any]:
+    """
+    Asynchronously processes and ingests an entire document corpus directory.
+    """
+    manifest = scan_and_generate_manifest(intake_dir)
+    print(f"[Corpus Ingestion] Scanned {len(manifest)} documents from: {intake_dir}", flush=True)
+    logger.info(f"[Corpus Ingestion] Scanned {len(manifest)} documents from: {intake_dir}")
 
+    semaphore = asyncio.Semaphore(concurrency_limit)
 
-async def _is_already_ingested(source_document_id: str) -> bool:
-    """Check Graphiti's episode store for an existing ingestion."""
-    # TODO (DOC-12): implement via graphiti_client.get_episodes_by_group_id()
-    # or similar; check Graphiti's API for the right query method.
-    raise NotImplementedError
+    async def _process_entry(entry):
+        async with semaphore:
+            entry_name = Path(entry.source_path).name
+            try:
+                print(f"[Corpus Ingestion] Processing: {entry_name} (Region: {entry.region}, Stage: {entry.lifecycle_stage})...", flush=True)
+                episodes = await add_document(
+                    file_path=entry.source_path,
+                    region=entry.region,
+                    lifecycle_stage=entry.lifecycle_stage,
+                    graphiti_client=graphiti_client,
+                    use_llm_blurbs=use_llm_blurbs,
+                    extra_metadata=entry.extra,
+                )
+                print(f"[Corpus Ingestion] Done: {entry_name} ({len(episodes)} episodes)", flush=True)
+                return {"path": entry.source_path, "status": "success", "episodes": len(episodes)}
+            except Exception as e:
+                print(f"[Corpus Ingestion] Error on {entry_name}: {e}", flush=True)
+                logger.error(f"[Corpus Ingestion] Failed processing '{entry.source_path}': {e}")
+                return {"path": entry.source_path, "status": "error", "error": str(e), "episodes": 0}
+
+    tasks = [_process_entry(entry) for entry in manifest]
+    res_list = await asyncio.gather(*tasks)
+
+    success_count = sum(1 for r in res_list if r["status"] == "success")
+    failed_count = sum(1 for r in res_list if r["status"] == "error")
+    total_episodes = sum(r["episodes"] for r in res_list)
+
+    summary: dict[str, Any] = {
+        "total_documents": len(manifest),
+        "successful_documents": success_count,
+        "failed_documents": failed_count,
+        "total_episodes": total_episodes,
+        "details": res_list,
+    }
+    print(f"[Corpus Ingestion] Finished corpus intake: {success_count}/{len(manifest)} succeeded ({total_episodes} total episodes).", flush=True)
+    logger.info(f"[Corpus Ingestion] Finished corpus intake: {success_count}/{len(manifest)} succeeded ({total_episodes} total episodes).")
+    return summary
+
