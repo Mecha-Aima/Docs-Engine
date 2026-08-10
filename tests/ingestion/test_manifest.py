@@ -1,85 +1,75 @@
-import json
 import pytest
 from pathlib import Path
-from src.knowledge_engine.ingestion.manifest import (
+from knowledge_engine.ingestion.manifest import (
     ManifestEntry,
     scan_and_generate_manifest,
-    calculate_sha256
+    calculate_sha256,
+    infer_metadata_from_path,
 )
 
-def test_manifest_entry_validation():
-    # Valid manifest entry
+def test_manifest_entry_defaults():
     entry = ManifestEntry(
         source_path="/path/to/doc.pdf",
-        region="US",
-        lifecycle_stage="GL",
         file_hash="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         timestamp="2026-08-09T12:00:00Z"
     )
-    assert entry.region == "US"
-    assert entry.lifecycle_stage == "GL"
+    assert entry.region == "GLOBAL"
+    assert entry.lifecycle_stage == "FINAL"
+    assert entry.extra == {}
 
-    # Invalid region
-    with pytest.raises(ValueError, match="Invalid region"):
-        ManifestEntry(
-            source_path="/path/to/doc.pdf",
-            region="FR",
-            lifecycle_stage="GL",
-            file_hash="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            timestamp="2026-08-09T12:00:00Z"
-        )
+def test_manifest_entry_custom_fields():
+    entry = ManifestEntry(
+        source_path="/path/to/doc.pdf",
+        region="AU",
+        lifecycle_stage="AGL",
+        file_hash="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        timestamp="2026-08-09T12:00:00Z",
+        extra={"vendor": "Tesla", "year": "2024"}
+    )
+    assert entry.region == "AU"
+    assert entry.lifecycle_stage == "AGL"
+    assert entry.extra["vendor"] == "Tesla"
 
-    # Invalid lifecycle_stage
-    with pytest.raises(ValueError):
-        ManifestEntry(
-            source_path="/path/to/doc.pdf",
-            region="US",
-            lifecycle_stage="Draft", # type: ignore
-            file_hash="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            timestamp="2026-08-09T12:00:00Z"
-        )
+def test_smart_path_metadata_inference(tmp_path):
+    intake_dir = tmp_path / "corpus"
+    
+    # 1. Tesla North America release note
+    file1 = intake_dir / "release_notes" / "tesla" / "north america" / "release_note.pdf"
+    file1.parent.mkdir(parents=True)
+    file1.write_text("dummy")
+    
+    inferred1 = infer_metadata_from_path(file1, intake_dir)
+    assert inferred1["region"] == "NORTH_AMERICA"
+    
+    # 2. Microsoft Annual Report 2024
+    file2 = intake_dir / "annual reports" / "Microsoft" / "2024" / "report.pdf"
+    file2.parent.mkdir(parents=True)
+    file2.write_text("dummy")
+    
+    inferred2 = infer_metadata_from_path(file2, intake_dir)
+    assert inferred2["region"] == "GLOBAL"
+    assert inferred2["extra"].get("year") == "2024"
 
-def test_scan_and_generate_manifest(tmp_path):
-    # Set up valid structure
-    # data/intake/{region}/{lifecycle_stage}/
-    us_gl = tmp_path / "US" / "GL"
-    us_gl.mkdir(parents=True)
-    file1 = us_gl / "doc1.txt"
-    file1.write_text("Hello US GL")
+def test_scan_and_generate_manifest_flexible_structure(tmp_path):
+    # Setup mixed enterprise directory layout (flat, 1-level, deep nested)
+    (tmp_path / "flat_doc.md").write_text("Flat doc content")
 
-    uk_agl = tmp_path / "UK" / "AGL"
-    uk_agl.mkdir(parents=True)
-    file2 = uk_agl / "doc2.txt"
-    file2.write_text("Hello UK AGL")
+    manuals = tmp_path / "product_specs_manuals" / "Lenovo"
+    manuals.mkdir(parents=True)
+    (manuals / "thinkpad manual.pdf").write_text("ThinkPad manual content")
 
-    # Scan
+    rel_notes = tmp_path / "release_notes" / "Apple"
+    rel_notes.mkdir(parents=True)
+    (rel_notes / "iOS 26.4 Release Notes.pdf").write_text("Release notes")
+
+    # Scan entire directory
     entries = scan_and_generate_manifest(tmp_path)
-    assert len(entries) == 2
+    assert len(entries) == 3
 
-    # Map by region for assertion
-    entries_by_region = {e.region: e for e in entries}
-    assert "US" in entries_by_region
-    assert "UK" in entries_by_region
-
-    us_entry = entries_by_region["US"]
-    assert us_entry.lifecycle_stage == "GL"
-    assert us_entry.file_hash == calculate_sha256(file1)
-    assert us_entry.source_path.endswith("US/GL/doc1.txt")
-
-    uk_entry = entries_by_region["UK"]
-    assert uk_entry.lifecycle_stage == "AGL"
-    assert uk_entry.file_hash == calculate_sha256(file2)
-    assert uk_entry.source_path.endswith("UK/AGL/doc2.txt")
-
-def test_invalid_folder_organization(tmp_path):
-    # Set up invalid region directory
-    invalid_dir = tmp_path / "FR" / "GL"
-    invalid_dir.mkdir(parents=True)
-    file = invalid_dir / "doc.txt"
-    file.write_text("Hello invalid region")
-
-    with pytest.raises(ValueError, match="Invalid directory organization"):
-        scan_and_generate_manifest(tmp_path)
+    paths = [e.source_path for e in entries]
+    assert any("flat_doc.md" in p for p in paths)
+    assert any("thinkpad manual.pdf" in p for p in paths)
+    assert any("iOS 26.4 Release Notes.pdf" in p for p in paths)
 
 def test_serialization_and_metadata_interop():
     entry = ManifestEntry(
@@ -87,21 +77,15 @@ def test_serialization_and_metadata_interop():
         region="AU",
         lifecycle_stage="AGL",
         file_hash="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        timestamp="2026-08-09T12:00:00Z"
+        timestamp="2026-08-09T12:00:00Z",
+        extra={"category": "product_specs"}
     )
 
-    # Test serialization to json dict
-    serialized = entry.model_dump()
-    assert serialized["region"] == "AU"
-    assert serialized["lifecycle_stage"] == "AGL"
-
-    # Test mapping to GraphitiMetadata
     metadata = entry.to_metadata()
     assert metadata.group_id == "AU"
     assert metadata.lifecycle_stage == "AGL"
     assert metadata.source_path == "/path/to/doc.pdf"
 
-    # Test Graphiti metadata export format
-    graphiti_export = metadata.to_graphiti_metadata()
-    assert graphiti_export["group_id"] == "AU"
-    assert graphiti_export["lifecycle_stage"] == "AGL"
+    export = metadata.to_graphiti_metadata()
+    assert export["group_id"] == "AU"
+    assert export["lifecycle_stage"] == "AGL"

@@ -2,7 +2,7 @@
 Metadata tagging -> Episode construction.
 
 "As an engineer, I can turn segmented content into metadata-tagged episodes
-ready for Graphiti" — every unit ingested carries region, GL/AGL stage,
+ready for Graphiti" — every unit ingested carries region, lifecycle stage,
 source doc, and timestamp, plus a contextual blurb.
 
 This module takes the Segments produced by segmentation/chunker.py and
@@ -11,10 +11,10 @@ wraps each one into an Episode: the exact shape Graphiti expects to ingest.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional, Dict, Any, Literal
+from typing import Any, Dict, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -24,29 +24,36 @@ from knowledge_engine.ingestion.segmentation.chunker import Segment
 class GLAGLStage(str, Enum):
     """
     Ground Layer / Above-Ground Layer — the temporal/versioning concept
-    used by graph/temporal.py to decide what supersedes what. Confirm the
-    exact allowed values with whoever owns DOC-20 (temporal.py) before
-    treating this list as final — this is a reasonable starting guess.
+    used by graph/temporal.py to decide what supersedes what.
     """
     GL = "GL"    # baseline / ground-truth layer
     AGL = "AGL"  # above-ground layer — newer, provisional or superseding fact
+    FINAL = "FINAL"
+    DRAFT = "DRAFT"
+    RELEASE = "RELEASE"
 
 
 @dataclass
 class MetadataTag:
-    region: str                    # which regional graph this belongs to, e.g. "APAC", "EU"
-    gl_agl_stage: GLAGLStage
-    source_doc: str                # source document id / filename
-    timestamp: str                 # ISO-8601 string; when this content was ingested
-    extra: dict = None             # optional bag for anything project-specific
+    source_doc: str
+    region: str = "GLOBAL"
+    gl_agl_stage: Union[GLAGLStage, str] = "FINAL"
+    timestamp: Optional[str] = None
+    extra: Optional[dict[str, Any]] = None
+
+    def __post_init__(self) -> None:
+        if not self.timestamp:
+            self.timestamp = datetime.now(timezone.utc).isoformat()
+        if self.extra is None:
+            self.extra = {}
 
     def validate(self) -> None:
         if not self.region:
-            raise ValueError("MetadataTag.region is required")
+            self.region = "GLOBAL"
         if not self.source_doc:
             raise ValueError("MetadataTag.source_doc is required")
-        # will raise if timestamp isn't a real ISO-8601 string
-        datetime.fromisoformat(self.timestamp.replace("Z", "+00:00"))
+        if self.timestamp:
+            datetime.fromisoformat(self.timestamp.replace("Z", "+00:00"))
 
 
 @dataclass
@@ -65,30 +72,37 @@ class Episode:
     def to_graphiti_payload(self) -> dict:
         """
         Shape this into whatever `add_episode()` on Graphiti's client expects.
-        Graphiti typically wants something like:
-            { "name": ..., "episode_body": ..., "source": ..., "group_id": ...,
-              "reference_time": ... }
-        group_id is commonly used by Graphiti for multi-tenant / region
-        partitioning — map metadata.region -> group_id here, confirm against
-        graph/schema/ once that's settled by the Epic 2 team.
         """
+        stage = (
+            self.metadata.gl_agl_stage.value
+            if isinstance(self.metadata.gl_agl_stage, Enum)
+            else str(self.metadata.gl_agl_stage)
+        )
         return {
             "name": self.episode_id,
-            "episode_body": f"{self.blurb}\n\n{self.content}",
+            "episode_body": f"{self.blurb}\n\n{self.content}".strip(),
             "source": self.metadata.source_doc,
-            "group_id": self.metadata.region,
+            "group_id": self.metadata.region or "GLOBAL",
             "reference_time": self.metadata.timestamp,
+            "attributes": {
+                "source_document_id": self.metadata.source_doc,
+                "lifecycle_stage": stage,
+                "region": self.metadata.region or "GLOBAL",
+                "segment_type": self.segment_type,
+                **(self.metadata.extra or {}),
+            },
         }
 
 
 def build_episode(
     segment: Segment,
     *,
-    region: str,
-    gl_agl_stage: GLAGLStage,
     source_doc: str,
     blurb: str,
+    region: str = "GLOBAL",
+    gl_agl_stage: Union[GLAGLStage, str] = "FINAL",
     timestamp: Optional[str] = None,
+    extra: Optional[dict[str, Any]] = None,
 ) -> Episode:
     """Wrap one Segment + its blurb into a metadata-tagged Episode."""
     tag = MetadataTag(
@@ -96,6 +110,7 @@ def build_episode(
         gl_agl_stage=gl_agl_stage,
         source_doc=source_doc,
         timestamp=timestamp or datetime.now(timezone.utc).isoformat(),
+        extra=extra or {},
     )
     tag.validate()
 
@@ -114,10 +129,11 @@ def build_episode(
 def build_episodes(
     segments: list[Segment],
     *,
-    region: str,
-    gl_agl_stage: GLAGLStage,
     source_doc: str,
     blurbs_by_segment_id: dict,
+    region: str = "GLOBAL",
+    gl_agl_stage: Union[GLAGLStage, str] = "FINAL",
+    extra: Optional[dict[str, Any]] = None,
 ) -> list[Episode]:
     """Batch version — one blurb per segment_id, produced by blurbs/blurb_generator.py."""
     episodes = []
@@ -130,6 +146,7 @@ def build_episodes(
                 gl_agl_stage=gl_agl_stage,
                 source_doc=source_doc,
                 blurb=blurb,
+                extra=extra,
             )
         )
     return episodes
@@ -139,11 +156,12 @@ class GraphitiMetadata(BaseModel):
     """
     Represents the metadata schema required for Graphiti add_episode() submission.
     """
-    group_id: str = Field(..., description="The region code identifying the Graphiti group_id.")
-    lifecycle_stage: Literal["GL", "AGL"] = Field(..., description="Lifecycle stage of the document.")
+    group_id: str = Field("GLOBAL", description="The region code identifying the Graphiti group_id.")
+    lifecycle_stage: str = Field("FINAL", description="Lifecycle stage or version tag of the document.")
     source_path: str = Field(..., description="Path or identifier of the source document.")
     file_hash: str = Field(..., description="SHA-256 integrity hash of the document.")
     timestamp: str = Field(..., description="ISO 8601 timestamp of document intake.")
+    extra: dict[str, Any] = Field(default_factory=dict, description="Additional enterprise metadata tags.")
 
     def to_graphiti_metadata(self) -> Dict[str, Any]:
         """
@@ -155,4 +173,5 @@ class GraphitiMetadata(BaseModel):
             "source_path": self.source_path,
             "file_hash": self.file_hash,
             "timestamp": self.timestamp,
+            **self.extra,
         }

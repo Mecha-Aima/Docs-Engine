@@ -265,6 +265,6 @@ def test_graphiti_payload_shape(segments):
         blurbs_by_segment_id=blurbs,
     )
     payload = episodes[0].to_graphiti_payload()
-    assert set(payload.keys()) == {"name", "episode_body", "source", "group_id", "reference_time"}
+    assert {"name", "episode_body", "source", "group_id", "reference_time"}.issubset(set(payload.keys()))
     assert payload["group_id"] == "APAC"
     assert payload["episode_body"].startswith(episodes[0].blurb)

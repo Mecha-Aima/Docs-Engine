@@ -40,3 +40,5 @@ eval/extraction_spike/*.ipynb
 Thumbs.db
 .vscode/
 .idea/
+
+docs/sample-docs/*

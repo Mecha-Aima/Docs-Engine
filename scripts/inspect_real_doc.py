@@ -7,7 +7,14 @@ Usage:
     uv run python scripts/inspect_real_doc.py path/to/your/file.pdf
 """
 
+import os
 import sys
+import warnings
+
+# Suppress PyTorch JIT and Transformers compiler warnings
+os.environ["TORCH_CPP_LOG_LEVEL"] = "ERROR"
+os.environ["TRANSFORMERS_VERBOSITY"] = "error"
+warnings.filterwarnings("ignore")
 
 from docling.document_converter import DocumentConverter
 
