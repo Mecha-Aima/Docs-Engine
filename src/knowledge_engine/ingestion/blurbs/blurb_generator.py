@@ -19,8 +19,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from pathlib import Path
 from typing import Any
+
+import openai
 
 from knowledge_engine.ingestion.segmentation.chunker import Segment, SegmentType
 
@@ -86,19 +89,35 @@ class BlurbGenerator:
             chunk_id = getattr(chunk, "segment_id", "Unknown") if hasattr(chunk, "segment_id") else chunk.get("id", "Unknown")
             prompt = self.template.replace("{{WHOLE_DOCUMENT}}", full_document_text).replace("{{CHUNK_TEXT}}", chunk_text)
             
-            # 1. Try primary client
-            try:
-                response = await self.primary_client.chat.completions.create(
-                    model=self.primary_model,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.0,
-                    max_tokens=150
-                )
-                blurb_text = response.choices[0].message.content.strip()
-                if blurb_text:
-                    return (chunk_id, blurb_text)
-            except Exception as primary_err:
-                logger.warning(f"[BlurbGenerator] Primary LLM call failed for chunk {chunk_id} ({primary_err}). Attempting NVIDIA NIM fallback...")
+            # 1. Try primary client with exponential backoff
+            max_attempts = 3
+            base_delay = 1.0
+            
+            for attempt in range(max_attempts):
+                try:
+                    response = await self.primary_client.chat.completions.create(
+                        model=self.primary_model,
+                        messages=[{"role": "user", "content": prompt}],
+                        temperature=0.0,
+                        max_tokens=150
+                    )
+                    blurb_text = response.choices[0].message.content.strip()
+                    if blurb_text:
+                        return (chunk_id, blurb_text)
+                    break
+                except openai.AuthenticationError as auth_err:
+                    logger.warning(f"[BlurbGenerator] Primary LLM Authentication failed for chunk {chunk_id}: {auth_err}. Failing fast.")
+                    break
+                except (openai.RateLimitError, openai.InternalServerError) as retry_err:
+                    if attempt == max_attempts - 1:
+                        logger.warning(f"[BlurbGenerator] Primary LLM retries exhausted for chunk {chunk_id} ({retry_err}). Attempting NVIDIA NIM fallback...")
+                        break
+                    jitter = random.uniform(0, 1)
+                    delay = base_delay * (2 ** attempt) + jitter
+                    await asyncio.sleep(delay)
+                except Exception as primary_err:
+                    logger.warning(f"[BlurbGenerator] Primary LLM call failed for chunk {chunk_id} ({primary_err}). Attempting NVIDIA NIM fallback...")
+                    break
     
             # 2. Try NVIDIA NIM fallback client
             try:
