@@ -46,7 +46,17 @@ ingestion = [
 #     alongside falkordb; they don't conflict — different socket protocols)
 #   - falkordb>=1.6.1 requires redis>=7.1.0 (NOT redis<6.0; that was old lore
 #     from falkordblite's embedded mode — no longer applies to client mode)
-#   - redis 8.x is fully compatible with falkordb client mode
+#   - redis MUST be <8.1.0. Found during the Phase 0 spike (DOC-33), not
+#     theoretical — falkordb 1.6.2 + redis 8.1.0 cannot open a connection at all:
+#
+#       TypeError: Redis.__init__() got an unexpected keyword argument
+#                  'himport_registry'
+#
+#     redis 8.1.0 added HIMPORT and stores a `himport_registry` entry in the
+#     *async* pool's connection_kwargs. falkordb's `Is_Cluster()` probe copies
+#     those kwargs verbatim into a *synchronous* redis.Redis(**kwargs), which
+#     has no such parameter, so FalkorDriver() raises before any query runs.
+#     8.0.0 is verified working. Revisit once falkordb filters the kwargs.
 #   - SECURITY: use graphiti-core>=0.28.2 to avoid CVE-2026-32247
 #     (Cypher injection vulnerability fixed in 0.28.2)
 # ---------------------------------------------------------------------------
@@ -57,7 +67,7 @@ graph = [
     # Explicit pins for clarity and conflict-free resolution:
     "falkordb>=1.6.1",
     "neo4j>=6.2.0",       # DO NOT use the deprecated 'neo4j-driver' package
-    "redis>=8.1.0",       # Used by falkordb client; 8.x is fully compatible
+    "redis>=8.0.0,<8.1.0",  # Upper bound is load-bearing — see note above
 ]
 
 # ---------------------------------------------------------------------------
@@ -86,6 +96,7 @@ dev = [
     "pytest-asyncio>=0.24.0",  # async test support
     "ruff>=0.9.0",             # linting + formatting
     "mypy>=1.14.0",            # type checking
+    "pyyaml>=6.0.0",           # eval/ fixtures (test_questions.yaml, spike chunks)
     "types-PyYAML>=6.0.0",    # mypy stubs for yaml loading
 ]
 

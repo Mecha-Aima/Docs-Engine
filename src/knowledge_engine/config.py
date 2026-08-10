@@ -9,125 +9,485 @@ This is the ONLY file that ingestion/, graph/, retrieval/, and mcp/
 all touch early. Keep it thin — any logic that belongs to one track
 should live in that track's own module, not here.
 
-Why everything else imports from here
---------------------------------------
-Two teams need the same resources early:
-  - The Ingestion team (DOC-11, DOC-9) needs the LLM client for blurbs
-  - The Graph team (DOC-16) needs the graph DB connection
-  - The MCP team (DOC-30) needs both
-Centralising them here prevents each track from building its own
-initialisation and creating merge conflicts.
-
 Owners: DOC-16 (DB connection) and DOC-32 (LLM client config).
         Coordinate changes here — this is the highest-conflict-risk file.
 
-Settings (all from environment variables via .env / infra/.env.example)
-------------------------------------------------------------------------
-Graph database:
-  GRAPH_BACKEND        — "falkordb" | "neo4j"  (default: "falkordb")
-  FALKORDB_HOST        — e.g., "localhost"
-  FALKORDB_PORT        — e.g., 6379
-  NEO4J_URI            — e.g., "bolt://localhost:7687" (if using Neo4j)
-  NEO4J_USER           — (if using Neo4j)
-  NEO4J_PASSWORD       — (if using Neo4j)
+All settings come from environment variables / `.env`.
+See `infra/.env.example` for the full documented list.
 
-LLM provider:
-  LLM_PROVIDER         — "openrouter" | "nvidia_nim" | "groq" | "anthropic" | "openai" | "deepseek" | "gemini"
-  LLM_MODEL            — model identifier, e.g. "deepseek/deepseek-r1", "meta-llama/llama-3.3-70b-instruct",
-                         "claude-haiku-4-5", etc.
-  LLM_API_KEY          — the provider's API key
-  LLM_BATCH_MODE       — "true" | "false"  (default: "true" — use batch API)
-
-Embedding:
-  EMBEDDING_PROVIDER   — match LLM_PROVIDER by default; no need for a
-                         separate embedding service (implementation plan §8.3)
-
-Known regions:
-  KNOWN_REGIONS        — comma-separated list of valid region codes, e.g.
-                         "AU,MY,UK,IN" — used to validate MetadataTag.region
-
-Governance log path:
-  GOVERNANCE_LOG_PATH  — path to the JSONL review log (default:
-                         "eval/governance_log.jsonl")
-
-Implementation notes
---------------------
-- Use pydantic-settings (BaseSettings) to load and validate env vars
-  with type coercion and a .env file fallback. This gives free validation
-  and a clear error message if a required var is missing.
-- Expose get_graphiti_client() and get_llm_client() as module-level
-  cached functions (functools.lru_cache or similar) so every caller gets
-  the same instance without re-connecting on each import.
-- The LLM client choice (Anthropic vs OpenAI etc.) should be resolved once
-  at startup based on LLM_PROVIDER — do not have scattered if/else blocks
-  in every module that needs to call an LLM.
-
-FalkorDB vs Neo4j Docker note (from dependency research)
----------------------------------------------------------
-The official Graphiti Docker image (`zepai/graphiti-mcp`) defaults to
-Neo4j and has known issues with FalkorDB env vars (open GitHub issues
-as of mid-2026). For local dev:
-  - FalkorDB: run `falkordb/falkordb:latest` as a standalone container;
-    point Graphiti at it via FALKORDB_HOST/PORT. This is the recommended
-    path per the implementation plan (§8.1).
-  - Neo4j: fallback; works with the official Graphiti Docker image directly.
-See infra/docker-compose.yml for container setup.
-
-Key references
---------------
-- pydantic-settings: https://docs.pydantic.dev/latest/concepts/pydantic_settings/
-- Graphiti LLM provider config:
-  https://help.getzep.com/graphiti (search "LLM configuration")
-- Implementation plan §8.1 (graph DB), §8.2 (LLM cost), §8.3 (embeddings)
-- DOC-16, DOC-32 acceptance criteria
+Verified against graphiti-core 0.29.3
+--------------------------------------
+- `Graphiti(graph_driver=...)` is the supported way to use a non-Neo4j
+  backend. Passing `uri=`/`user=`/`password=` silently constructs a
+  Neo4jDriver, so FalkorDB MUST go through `FalkorDriver`.
+- `Graphiti` requires an embedder for search to work at all. It defaults
+  to `OpenAIEmbedder()`, which reads OPENAI_API_KEY from the environment —
+  so it fails confusingly when a non-OpenAI provider is configured.
+  We always pass one explicitly.
+- The cross-encoder is only used by the `*_CROSS_ENCODER` search recipes.
+  We default to RRF recipes (see mcp/handlers.py), so a cross-encoder is
+  optional; we still wire one when the provider supports it.
 """
 
+from __future__ import annotations
+
+import logging
+from contextlib import suppress
 from functools import lru_cache
-from typing import Any
+from typing import Annotated, Any, Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
+
+# Providers that speak the OpenAI wire protocol but live at a different host.
+# Using OpenAIGenericClient (not OpenAIClient) for these matters: the generic
+# client can fall back to `json_object` structured output for providers that
+# do not implement `json_schema` constrained decoding.
+OPENAI_COMPATIBLE_BASE_URLS: dict[str, str] = {
+    "openrouter": "https://openrouter.ai/api/v1",
+    "nvidia_nim": "https://integrate.api.nvidia.com/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+}
+
+GraphBackend = Literal["falkordb", "neo4j"]
+
+
+class Settings(BaseSettings):
+    """Environment-backed settings, loaded once per process."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # --- Graph database (DOC-16) -------------------------------------------
+    graph_backend: GraphBackend = "falkordb"
+    falkordb_host: str = "localhost"
+    falkordb_port: int = 6379
+    falkordb_username: str | None = None
+    falkordb_password: str | None = None
+    falkordb_database: str = "default_db"
+    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = "changeme"
+
+    # --- LLM provider (DOC-32) ---------------------------------------------
+    llm_provider: str = "openrouter"
+    llm_model: str = "openai/gpt-4o-mini"
+    llm_api_key: str = ""
+    llm_base_url: str | None = None
+    llm_batch_mode: bool = True
+    # How structured extraction output is requested from OpenAI-compatible
+    # passthrough providers (OpenRouter, NVIDIA NIM, DeepSeek). None = choose
+    # automatically; see `build_llm_client`. Ignored by the native
+    # anthropic/gemini/groq/openai clients.
+    llm_structured_output_mode: Literal["json_schema", "json_object"] | None = None
+
+    # --- Embeddings (implementation plan §8.3) ------------------------------
+    # Defaults to the LLM provider so there is only one account to manage.
+    # Override only when the LLM provider has no embeddings endpoint
+    # (Anthropic and Groq do not).
+    embedding_provider: str | None = None
+    embedding_model: str = "text-embedding-3-small"
+    embedding_api_key: str | None = None
+    embedding_base_url: str | None = None
+    embedding_dim: int = 1024
+
+    # --- Regions (DOC-10) ---------------------------------------------------
+    # NoDecode is required: without it pydantic-settings JSON-decodes any
+    # complex-typed field before validators run, so the documented
+    # `KNOWN_REGIONS=AU,MY,UK,IN` form in .env.example raises a
+    # JSONDecodeError at import time instead of reaching `_split_regions`.
+    known_regions: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["AU", "MY", "UK", "IND"]
+    )
+
+    # --- Governance (DOC-22) ------------------------------------------------
+    governance_log_path: str = "eval/governance_log.jsonl"
+
+    @field_validator("known_regions", mode="before")
+    @classmethod
+    def _split_regions(cls, value: Any) -> Any:
+        """Accept `KNOWN_REGIONS=AU,MY,UK,IND` as well as a JSON list."""
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("known_regions", mode="after")
+    @classmethod
+    def _warn_on_unsafe_region_codes(cls, value: list[str]) -> list[str]:
+        """
+        Warn — loudly, but do not block — on region codes known to break the
+        backend.
+
+        On FalkorDB a region code becomes a graph name, and a graph named "IN"
+        segfaults the server on the query behind every region-scoped read
+        (Phase 0 spike, Finding 5). A warning rather than a hard failure
+        because someone may already have data under that group_id and needs to
+        be able to start the server to migrate it.
+        """
+        unsafe = [region for region in value if region.strip().upper() == "IN"]
+        if unsafe:
+            logger.warning(
+                "KNOWN_REGIONS contains %r. On FalkorDB this becomes a graph name, and a "
+                "graph named 'IN' crashes the server on region-scoped reads. Use 'IND' "
+                "instead. See eval/extraction_spike/spike_results.md, Finding 5.",
+                unsafe[0],
+            )
+        return value
+
+    @property
+    def resolved_embedding_provider(self) -> str:
+        return self.embedding_provider or self.llm_provider
+
+    @property
+    def resolved_embedding_api_key(self) -> str:
+        return self.embedding_api_key or self.llm_api_key
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the singleton Settings instance."""
+    return Settings()
+
 
 # ---------------------------------------------------------------------------
-# TODO (DOC-32): Implement Settings using pydantic-settings BaseSettings
-# ---------------------------------------------------------------------------
-# from pydantic_settings import BaseSettings, SettingsConfigDict
-#
-# class Settings(BaseSettings):
-#     model_config = SettingsConfigDict(
-#         env_file=".env",
-#         env_file_encoding="utf-8",
-#         extra="ignore",
-#     )
-#
-#     # LLM Provider Configuration
-#     llm_provider: str = "openrouter"   # openrouter | nvidia_nim | groq | anthropic | openai | deepseek | gemini
-#     llm_api_key: str = ""
-#     llm_model: str = "gpt-4o-mini"     # default model for general tasks
-#
-#     # Embeddings Configuration
-#     embedding_provider: str = "openai" # openai | voyage
-#     embedding_api_key: str = ""
-#     embedding_model: str = "text-embedding-3-small"
-#
-#     # Graph DB Configuration (FalkorDB / Neo4j)
-#     graph_backend: str = "falkordb"    # falkordb | neo4j
-#     falkordb_host: str = "localhost"
-#     falkordb_port: int = 6379
-#     neo4j_uri: str = "bolt://localhost:7687"
-#     neo4j_user: str = "neo4j"
-#     neo4j_password: str = "changeme"
-#
-#     # Known regions
-#     known_regions: list[str] = ["AU", "MY", "UK", "IN"]
-#
-#     # Governance
-#     governance_log_path: str = "eval/governance_log.jsonl"
+# Graph driver (DOC-16)
 # ---------------------------------------------------------------------------
 
 
 @lru_cache(maxsize=1)
-def get_settings() -> Any:
-    """Return the singleton Settings instance."""
-    # TODO (DOC-32): return Settings()
-    raise NotImplementedError
+def _unavailable_cross_encoder_class() -> Any:
+    """
+    Build the stand-in reranker class on first use.
+
+    It has to be a real `CrossEncoderClient` subclass — `GraphitiClients` is a
+    Pydantic model that validates this field with `is_instance_of`, so a
+    duck-typed object is rejected at construction. Defining it lazily keeps
+    the graphiti-core import out of module scope, so `config` stays importable
+    without the `graph` extra installed.
+    """
+    from graphiti_core.cross_encoder.client import CrossEncoderClient
+
+    class UnavailableCrossEncoder(CrossEncoderClient):
+        """
+        Stands in for a reranker the current configuration cannot provide.
+
+        Deferring the failure to call time rather than construction time is
+        the point: the RRF search recipes this project uses never touch the
+        cross-encoder, so a missing one must not stop the server from
+        starting. If a cross-encoder recipe is later wired up without the
+        credentials to back it, this says exactly that, instead of surfacing
+        a bare "Missing credentials" from deep inside the OpenAI SDK.
+        """
+
+        def __init__(self, reason: str) -> None:
+            self.reason = reason
+
+        async def rank(self, query: str, passages: list[str]) -> list[tuple[str, float]]:
+            raise RuntimeError(
+                f"Cross-encoder reranking was requested but is unavailable: {self.reason} "
+                "Use an RRF or MMR search recipe, or configure a provider that supports "
+                "reranking."
+            )
+
+    return UnavailableCrossEncoder
+
+
+def UnavailableCrossEncoder(reason: str) -> Any:  # noqa: N802 - reads as a constructor
+    return _unavailable_cross_encoder_class()(reason)
+
+
+def build_graph_driver(settings: Settings | None = None) -> Any:
+    """
+    Construct the graph driver for the configured backend.
+
+    Kept separate from `get_graphiti_client()` so the Phase 0 spike and the
+    tests can point a driver at a scratch database without going through the
+    process-wide singleton.
+    """
+    settings = settings or get_settings()
+
+    if settings.graph_backend == "falkordb":
+        from graphiti_core.driver.falkordb_driver import FalkorDriver
+
+        return FalkorDriver(
+            host=settings.falkordb_host,
+            port=settings.falkordb_port,
+            username=settings.falkordb_username,
+            password=settings.falkordb_password,
+            database=settings.falkordb_database,
+        )
+
+    from graphiti_core.driver.neo4j_driver import Neo4jDriver
+
+    return Neo4jDriver(
+        uri=settings.neo4j_uri,
+        user=settings.neo4j_user,
+        password=settings.neo4j_password,
+    )
+
+
+# ---------------------------------------------------------------------------
+# LLM + embedder (DOC-32)
+# ---------------------------------------------------------------------------
+
+
+def build_llm_client(settings: Settings | None = None) -> Any:
+    """
+    Return a graphiti-core LLMClient for the configured provider.
+
+    This is the client Graphiti uses internally for entity/relationship
+    extraction. It is NOT the raw provider SDK — see `get_llm_client()`
+    for that.
+    """
+    settings = settings or get_settings()
+    provider = settings.llm_provider.lower()
+
+    from graphiti_core.llm_client.config import LLMConfig
+
+    if provider == "anthropic":
+        from graphiti_core.llm_client.anthropic_client import AnthropicClient
+
+        return AnthropicClient(
+            config=LLMConfig(api_key=settings.llm_api_key, model=settings.llm_model)
+        )
+
+    if provider == "gemini":
+        from graphiti_core.llm_client.gemini_client import GeminiClient
+
+        return GeminiClient(
+            config=LLMConfig(api_key=settings.llm_api_key, model=settings.llm_model)
+        )
+
+    if provider == "groq":
+        from graphiti_core.llm_client.groq_client import GroqClient
+
+        return GroqClient(config=LLMConfig(api_key=settings.llm_api_key, model=settings.llm_model))
+
+    if provider == "openai":
+        from graphiti_core.llm_client.openai_client import OpenAIClient
+
+        return OpenAIClient(
+            config=LLMConfig(
+                api_key=settings.llm_api_key,
+                model=settings.llm_model,
+                base_url=settings.llm_base_url,
+            )
+        )
+
+    # openrouter / nvidia_nim / deepseek / anything else OpenAI-compatible.
+    from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+
+    base_url = settings.llm_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
+    if base_url is None:
+        raise ValueError(
+            f"LLM_PROVIDER={settings.llm_provider!r} is not a known provider and no "
+            "LLM_BASE_URL was set. Set LLM_BASE_URL to the provider's OpenAI-compatible "
+            "endpoint, or use one of: "
+            f"{', '.join(sorted({'openai', 'anthropic', 'gemini', 'groq', *OPENAI_COMPATIBLE_BASE_URLS}))}."
+        )
+
+    # Which structured-output mode to ask for. Measured during the Phase 0
+    # spike against OpenRouter, one episode per combination:
+    #
+    #   gemini-2.5-flash-lite  json_schema   OK — 7 entities, 7 facts
+    #   gemini-2.5-flash-lite  json_object   FAIL ValidationError (EdgeDuplicate)
+    #   gpt-5-nano             json_schema   FAIL 400 invalid_json_schema
+    #   gpt-5-nano             json_object   FAIL ValidationError (ExtractedEntities)
+    #   deepseek-v4-flash      json_object   FAIL nested attributes rejected by FalkorDB
+    #
+    # So `json_schema` is the default: constrained decoding is what keeps
+    # extraction parseable, and `json_object` — where graphiti injects the
+    # schema into the prompt instead — produced malformed output on every model
+    # tried. That is implementation plan §8.2 point 4 in miniature, and it is
+    # the opposite of an optimisation: it is the only mode that works.
+    #
+    # The exception is OpenAI-family models behind a passthrough provider.
+    # `OpenAIGenericClient` builds its response_format schema without emitting
+    # `additionalProperties: false`, which OpenAI's strict mode requires:
+    #
+    #   Invalid schema for response_format 'ExtractedEntities': In context=(),
+    #   'additionalProperties' is required to be supplied and to be false.
+    #
+    # There is no mode that works for those models through this client; use a
+    # non-OpenAI model, or the direct `openai` provider (which takes the
+    # OpenAIClient path above and generates a proper strict schema).
+    #
+    # Direct DeepSeek does not implement `json_schema` at all, so it gets
+    # `json_object`. LLM_STRUCTURED_OUTPUT_MODE overrides either choice.
+    structured_output_mode: Literal["json_schema", "json_object"] = (
+        settings.llm_structured_output_mode
+        or ("json_object" if provider == "deepseek" else "json_schema")
+    )
+
+    return OpenAIGenericClient(
+        config=LLMConfig(
+            api_key=settings.llm_api_key,
+            model=settings.llm_model,
+            base_url=base_url,
+        ),
+        structured_output_mode=structured_output_mode,
+    )
+
+
+def build_embedder(settings: Settings | None = None) -> Any:
+    """
+    Return a graphiti-core EmbedderClient.
+
+    Graphiti cannot search without an embedder, and its default
+    (`OpenAIEmbedder()`) silently reads OPENAI_API_KEY — which produces a
+    confusing auth error when the project is configured for another provider.
+    Always build one explicitly.
+    """
+    settings = settings or get_settings()
+    provider = settings.resolved_embedding_provider.lower()
+
+    if provider == "gemini":
+        from graphiti_core.embedder.gemini import GeminiEmbedder, GeminiEmbedderConfig
+
+        return GeminiEmbedder(
+            config=GeminiEmbedderConfig(
+                api_key=settings.resolved_embedding_api_key,
+                embedding_model=settings.embedding_model,
+                embedding_dim=settings.embedding_dim,
+            )
+        )
+
+    if provider in {"anthropic", "groq"}:
+        raise ValueError(
+            f"EMBEDDING_PROVIDER resolved to {provider!r}, which has no embeddings API. "
+            "Set EMBEDDING_PROVIDER (and EMBEDDING_API_KEY) to a provider that does — "
+            "'openai', 'gemini', or 'voyage'."
+        )
+
+    if provider == "voyage":
+        from graphiti_core.embedder.voyage import VoyageAIEmbedder, VoyageAIEmbedderConfig
+
+        return VoyageAIEmbedder(
+            config=VoyageAIEmbedderConfig(
+                api_key=settings.resolved_embedding_api_key,
+                embedding_model=settings.embedding_model,
+                embedding_dim=settings.embedding_dim,
+            )
+        )
+
+    from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
+
+    base_url = settings.embedding_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
+    return OpenAIEmbedder(
+        config=OpenAIEmbedderConfig(
+            api_key=settings.resolved_embedding_api_key,
+            embedding_model=settings.embedding_model,
+            embedding_dim=settings.embedding_dim,
+            base_url=base_url,
+        )
+    )
+
+
+def build_cross_encoder(settings: Settings | None = None) -> Any:
+    """
+    Return a graphiti-core CrossEncoderClient.
+
+    Must be passed explicitly. Graphiti's default is `OpenAIRerankerClient()`,
+    whose constructor builds an `AsyncOpenAI()` with no arguments and raises
+    `OpenAIError: Missing credentials` unless OPENAI_API_KEY happens to be in
+    the environment. That fires inside `Graphiti.__init__`, so with any
+    non-OpenAI provider configured the client cannot even be constructed —
+    the failure has nothing to do with reranking and the message says nothing
+    about it.
+
+    The cross-encoder is only consulted by the `*_CROSS_ENCODER` search
+    recipes. `mcp/handlers.py` uses the RRF recipes throughout, so on the
+    current code path this object is constructed and never called.
+    """
+    settings = settings or get_settings()
+    provider = settings.llm_provider.lower()
+
+    if provider == "gemini":
+        from graphiti_core.cross_encoder.gemini_reranker_client import GeminiRerankerClient
+        from graphiti_core.llm_client.config import LLMConfig
+
+        return GeminiRerankerClient(
+            config=LLMConfig(api_key=settings.llm_api_key, model=settings.llm_model)
+        )
+
+    if not settings.llm_api_key:
+        return UnavailableCrossEncoder(
+            "No LLM_API_KEY is configured, so no reranker could be built."
+        )
+
+    base_url = settings.llm_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
+    if provider not in {"openai", *OPENAI_COMPATIBLE_BASE_URLS} and base_url is None:
+        # Anthropic and Groq have no logprobs-capable OpenAI-compatible
+        # endpoint for this reranker, and graphiti ships no client for them.
+        return UnavailableCrossEncoder(
+            f"graphiti-core has no cross-encoder implementation for provider "
+            f"{settings.llm_provider!r}."
+        )
+
+    from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
+    from graphiti_core.llm_client.config import LLMConfig
+
+    return OpenAIRerankerClient(
+        config=LLMConfig(
+            api_key=settings.llm_api_key,
+            model=settings.llm_model,
+            base_url=base_url,
+        )
+    )
+
+
+def build_graphiti_client(settings: Settings | None = None) -> Any:
+    """
+    Construct a fresh Graphiti client. Prefer `get_graphiti_client()` in
+    application code; this exists for tests and the Phase 0 spike, which need
+    to build clients with substituted components.
+    """
+    settings = settings or get_settings()
+
+    from graphiti_core import Graphiti
+
+    return Graphiti(
+        graph_driver=build_graph_driver(settings),
+        llm_client=build_llm_client(settings),
+        embedder=build_embedder(settings),
+        cross_encoder=build_cross_encoder(settings),
+    )
+
+
+async def ensure_indices(graphiti: Any) -> None:
+    """
+    Make the graph's indices ready, exactly once and without racing.
+
+    Hybrid search's BM25 leg depends on full-text indices that do not exist
+    in a fresh database, so this has to run before the first query. But it
+    cannot simply be called:
+
+    `FalkorDriver.__init__` checks for a running event loop and, if it finds
+    one, schedules `build_indices_and_constraints()` as a fire-and-forget
+    task (falkordb_driver.py, ~line 180). Building the client inside an async
+    lifespan therefore *already* has an index build in flight. Calling
+    `build_indices_and_constraints()` again immediately runs a second set of
+    CREATE INDEX statements concurrently over the same async Redis
+    connection, which interleaves the protocol and drops it:
+
+        ERROR graphiti_core.driver.falkordb_driver: Error executing FalkorDB
+        query: Connection closed by server.  CREATE INDEX FOR (n:Entity) ...
+
+    So: await the driver's own task first, and only then run the idempotent
+    explicit build to cover the case where no task was scheduled (a driver
+    constructed outside a loop).
+    """
+    init_task = getattr(graphiti.driver, "_init_task", None)
+    if init_task is not None:
+        with suppress(Exception):
+            await init_task
+    await graphiti.build_indices_and_constraints()
 
 
 @lru_cache(maxsize=1)
@@ -136,25 +496,31 @@ def get_graphiti_client() -> Any:
     Return the singleton Graphiti client connected to the configured backend.
 
     Called by: ingestion/pipeline.py, mcp/server.py, retrieval/search.py
+
+    Note: this only constructs the client. `await client.build_indices_and_constraints()`
+    must be run once against a fresh database before search will return
+    anything — the MCP server does this at startup.
     """
-    # TODO (DOC-16): implement
-    # from graphiti_core import Graphiti
-    # from graphiti_core.llm_client.anthropic_client import AnthropicClient  # example
-    # settings = get_settings()
-    # llm = AnthropicClient(config=LLMConfig(model=settings.llm_model),
-    #                        api_key=settings.llm_api_key)
-    # return Graphiti(uri=..., user=..., password=..., llm_client=llm)
-    raise NotImplementedError
+    return build_graphiti_client()
 
 
 @lru_cache(maxsize=1)
 def get_llm_client() -> Any:
     """
-    Return the singleton LLM client for blurb generation and other direct
-    LLM calls (i.e., calls NOT routed through Graphiti internally).
+    Return the singleton raw provider SDK client for direct LLM calls that do
+    NOT go through Graphiti — currently only contextual blurb generation.
 
     Called by: ingestion/blurbs/__init__.py
     """
-    # TODO (DOC-32): implement — return anthropic.Anthropic() or openai.OpenAI()
-    # based on settings.llm_provider
-    raise NotImplementedError
+    settings = get_settings()
+    provider = settings.llm_provider.lower()
+
+    if provider == "anthropic":
+        import anthropic
+
+        return anthropic.AsyncAnthropic(api_key=settings.llm_api_key)
+
+    import openai
+
+    base_url = settings.llm_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
+    return openai.AsyncOpenAI(api_key=settings.llm_api_key, base_url=base_url)
