@@ -158,12 +158,16 @@ def calculate_sha256(file_path: Path) -> str:
     return sha256.hexdigest()
 
 
-def scan_and_generate_manifest(intake_dir: Union[str, Path]) -> List[ManifestEntry]:
+def scan_and_generate_manifest(
+    intake_dir: Union[str, Path],
+    max_file_size_mb: float = 50.0,
+) -> List[ManifestEntry]:
     """
     Scans the intake directory recursively for any supported documents.
     
     Generates and returns a list of ManifestEntry objects with inferred or default
     metadata tags. Supports flat folders, 1-level, 2-level, and deep directory trees.
+    Files larger than max_file_size_mb (default 50MB) are safely skipped to avoid OOM.
     """
     intake_path = Path(intake_dir).resolve()
     if not intake_path.exists():
@@ -184,6 +188,12 @@ def scan_and_generate_manifest(intake_dir: Union[str, Path]) -> List[ManifestEnt
     for file_path in file_paths:
         # Ignore hidden files, DS_Store, etc.
         if file_path.name.startswith("."):
+            continue
+
+        # File size safety guard to prevent RAM exhaustion (OOM)
+        file_size_mb = file_path.stat().st_size / (1024 * 1024)
+        if file_size_mb > max_file_size_mb:
+            print(f"[Manifest] Skipping oversized file '{file_path.name}' ({file_size_mb:.1f} MB exceeds safety threshold of {max_file_size_mb} MB).", flush=True)
             continue
 
         try:

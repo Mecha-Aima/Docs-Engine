@@ -58,17 +58,17 @@ class BlurbGenerator:
     """
     Contextual Blurb generator that leverages LLM prompt caching 
     to situate segments within their parent document. (DOC-9)
+    Includes automatic fallback to NVIDIA NIM (FALLBACK_API_KEY) if rate limits occur.
     """
-    def __init__(self, api_key: str = None, model: str = "openai/gpt-4o-mini"):
-        api_key = api_key or os.getenv("OPENROUTER_API_KEY") 
-        if not api_key:
-            logger.warning("[WARNING] No OPENROUTER_API_KEY found in environment variables.")
-            
-        self.client = AsyncOpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=api_key or "DUMMY_KEY"
-        )
-        self.model = model
+    def __init__(self, api_key: str = None, model: str = None):
+        from knowledge_engine.config import get_fallback_llm_client, get_llm_client, get_settings
+        
+        settings = get_settings()
+        self.primary_client = get_llm_client()
+        self.fallback_client = get_fallback_llm_client()
+        
+        self.primary_model = model or settings.llm_model or "openai/gpt-4o-mini"
+        self.fallback_model = settings.fallback_llm_model or "meta/llama-3.3-70b-instruct"
         
         prompt_path = Path(__file__).parent / "blurb_prompt.txt"
         if prompt_path.exists():
@@ -76,23 +76,43 @@ class BlurbGenerator:
                 self.template = f.read()
         else:
             self.template = "Document: {{WHOLE_DOCUMENT}}\nChunk: {{CHUNK_TEXT}}\nWrite a 1-sentence context blurb."
-                
+
     async def _generate_single_blurb(self, chunk: Any, full_document_text: str) -> tuple[str, str]:
         chunk_text = getattr(chunk, "text", "") if hasattr(chunk, "text") else chunk.get("text", "")
         chunk_id = getattr(chunk, "segment_id", "Unknown") if hasattr(chunk, "segment_id") else chunk.get("id", "Unknown")
         prompt = self.template.replace("{{WHOLE_DOCUMENT}}", full_document_text).replace("{{CHUNK_TEXT}}", chunk_text)
         
+        # 1. Try primary client
         try:
-            response = await self.client.chat.completions.create(
-                model=self.model,
+            response = await self.primary_client.chat.completions.create(
+                model=self.primary_model,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.0,
                 max_tokens=150
             )
-            return (chunk_id, response.choices[0].message.content.strip())
-        except Exception as e:
-            logger.error(f"Failed to generate blurb for chunk {chunk_id}: {e}")
-            return (chunk_id, "")
+            blurb_text = response.choices[0].message.content.strip()
+            if blurb_text:
+                return (chunk_id, blurb_text)
+        except Exception as primary_err:
+            logger.warning(f"[BlurbGenerator] Primary LLM call failed for chunk {chunk_id} ({primary_err}). Attempting NVIDIA NIM fallback...")
+
+        # 2. Try NVIDIA NIM fallback client
+        try:
+            response = await self.fallback_client.chat.completions.create(
+                model=self.fallback_model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=150
+            )
+            blurb_text = response.choices[0].message.content.strip()
+            if blurb_text:
+                return (chunk_id, blurb_text)
+        except Exception as fallback_err:
+            logger.warning(f"[BlurbGenerator] Fallback NVIDIA NIM call failed for chunk {chunk_id} ({fallback_err}). Using structural heuristic fallback.")
+
+        # 3. Final structural heuristic fallback
+        heuristic_blurb = generate_blurb_heuristic(chunk, doc_title=chunk_id)
+        return (chunk_id, heuristic_blurb)
 
     async def generate_blurbs(self, chunks: List[Any], full_document_text: str) -> Dict[str, str]:
         tasks = [self._generate_single_blurb(chunk, full_document_text) for chunk in chunks]

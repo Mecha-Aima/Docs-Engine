@@ -73,7 +73,8 @@ class DoclingParser:
             InputFormat.XLSX,
             InputFormat.PPTX,
             InputFormat.HTML,
-            InputFormat.IMAGE
+            InputFormat.IMAGE,
+            InputFormat.CSV,
         ]
         
         # Init converter, securely routing scanned PDFs to the VLM pipeline when activated

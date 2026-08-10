@@ -164,22 +164,25 @@ class LayoutSegmenter:
         """
         Link captions to the table/figure they describe.
 
-        Two mechanisms, in priority order:
-          1. Docling's native `.captions` reference list on TableItem/PictureItem
-             (the authoritative source when present).
-          2. Text-adjacency fallback: a short paragraph immediately before/after
-             a table/figure that starts with a typical caption marker.
-
-        NOTE: Many real-world figures/tables are embedded images with NO caption
-        text at all. In that case caption_ids=[] is CORRECT, not a bug — there is
-        simply nothing to link.
+        Uses O(1) pre-built dictionary lookups instead of repeated O(N) full-doc iterations.
         """
         by_order = {s.order_index: s for s in segments}
         table_and_figure_segs = [s for s in segments if s.segment_type in (SegmentType.TABLE, SegmentType.FIGURE)]
+        if not table_and_figure_segs:
+            return
+
+        # Pre-build O(1) lookups to avoid O(N^2) iterations over iterate_items() and segments
+        item_by_id = {}
+        for item, _level in doc.iterate_items():
+            item_id = getattr(item, "id", None) or getattr(item, "uuid", None)
+            if item_id:
+                item_by_id[item_id] = item
+
+        seg_by_source_id = {id(seg._source_item): seg for seg in segments if seg._source_item is not None}
 
         for tf_seg in table_and_figure_segs:
             # --- mechanism 1: Docling's native .captions reference list ---
-            if self._link_native_captions(doc, tf_seg, segments):
+            if self._link_native_captions(doc, tf_seg, segments, item_by_id, seg_by_source_id):
                 continue  # native captions found; don't fall back to adjacency
 
             # --- mechanism 2: text-adjacency fallback ---
@@ -193,7 +196,14 @@ class LayoutSegmenter:
                         neighbor.caption_of = tf_seg.segment_id
                         tf_seg.caption_ids.append(neighbor.segment_id)
 
-    def _link_native_captions(self, doc, tf_seg: Segment, segments: list[Segment]) -> bool:
+    def _link_native_captions(
+        self,
+        doc,
+        tf_seg: Segment,
+        segments: list[Segment],
+        item_by_id: dict,
+        seg_by_source_id: dict,
+    ) -> bool:
         """Try Docling's native `.captions` reference list. Returns True if any linked."""
         source_item = getattr(tf_seg, "_source_item", None)
         if source_item is None:
@@ -204,34 +214,23 @@ class LayoutSegmenter:
 
         linked = False
         for cap_ref in captions:
-            cap_item = self._resolve_caption_item(doc, cap_ref)
+            cap_item = self._resolve_caption_item(doc, cap_ref, item_by_id)
             if cap_item is None:
                 continue
-            cap_seg = self._find_segment_by_item(segments, cap_item)
+            cap_seg = seg_by_source_id.get(id(cap_item))
             if cap_seg is not None:
                 cap_seg.caption_of = tf_seg.segment_id
                 tf_seg.caption_ids.append(cap_seg.segment_id)
                 linked = True
         return linked
 
-    def _resolve_caption_item(self, doc, cap_ref):
-        """Resolve a caption reference to the underlying TextItem, defensively."""
-        # If the ref already carries the text, use it directly (also covers fakes).
+    def _resolve_caption_item(self, doc, cap_ref, item_by_id: dict):
+        """Resolve a caption reference to the underlying TextItem in O(1) time."""
         if hasattr(cap_ref, "text"):
             return cap_ref
-        # Docling Ref objects carry a .cref (target item UUID); try to resolve.
         cref = getattr(cap_ref, "cref", None)
         if cref is not None:
-            for item, _level in doc.iterate_items():
-                if getattr(item, "id", None) == cref or getattr(item, "uuid", None) == cref:
-                    return item
-        return None
-
-    def _find_segment_by_item(self, segments: list[Segment], cap_item) -> Optional[Segment]:
-        """Find the segment built from the given source Docling item."""
-        for seg in segments:
-            if getattr(seg, "_source_item", None) is cap_item:
-                return seg
+            return item_by_id.get(cref)
         return None
 
     def _merge_fragmented_paragraphs(self, segments: list[Segment]) -> list[Segment]:
