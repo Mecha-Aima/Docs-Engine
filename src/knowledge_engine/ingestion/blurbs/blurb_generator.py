@@ -16,12 +16,12 @@ Two modes:
 """
 
 from __future__ import annotations
-import os
+
 import asyncio
 import logging
 from pathlib import Path
-from typing import List, Dict, Any
-from openai import AsyncOpenAI
+from typing import Any
+
 from knowledge_engine.ingestion.segmentation.chunker import Segment, SegmentType
 
 logger = logging.getLogger(__name__)
@@ -68,53 +68,61 @@ class BlurbGenerator:
         self.fallback_client = get_fallback_llm_client()
         
         self.primary_model = model or settings.llm_model or "openai/gpt-4o-mini"
-        self.fallback_model = settings.fallback_llm_model or "meta/llama-3.3-70b-instruct"
+        self.fallback_model = getattr(settings, "fallback_llm_model", "meta/llama-3.3-70b-instruct")
+        
+        self.concurrency_limit = getattr(settings, "blurb_concurrency_limit", 5)
+        self.semaphore = None
         
         prompt_path = Path(__file__).parent / "blurb_prompt.txt"
         if prompt_path.exists():
-            with open(prompt_path, "r", encoding="utf-8") as f:
+            with open(prompt_path, encoding="utf-8") as f:
                 self.template = f.read()
         else:
             self.template = "Document: {{WHOLE_DOCUMENT}}\nChunk: {{CHUNK_TEXT}}\nWrite a 1-sentence context blurb."
 
     async def _generate_single_blurb(self, chunk: Any, full_document_text: str) -> tuple[str, str]:
-        chunk_text = getattr(chunk, "text", "") if hasattr(chunk, "text") else chunk.get("text", "")
-        chunk_id = getattr(chunk, "segment_id", "Unknown") if hasattr(chunk, "segment_id") else chunk.get("id", "Unknown")
-        prompt = self.template.replace("{{WHOLE_DOCUMENT}}", full_document_text).replace("{{CHUNK_TEXT}}", chunk_text)
-        
-        # 1. Try primary client
-        try:
-            response = await self.primary_client.chat.completions.create(
-                model=self.primary_model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.0,
-                max_tokens=150
-            )
-            blurb_text = response.choices[0].message.content.strip()
-            if blurb_text:
-                return (chunk_id, blurb_text)
-        except Exception as primary_err:
-            logger.warning(f"[BlurbGenerator] Primary LLM call failed for chunk {chunk_id} ({primary_err}). Attempting NVIDIA NIM fallback...")
+        async with self.semaphore:
+            chunk_text = getattr(chunk, "text", "") if hasattr(chunk, "text") else chunk.get("text", "")
+            chunk_id = getattr(chunk, "segment_id", "Unknown") if hasattr(chunk, "segment_id") else chunk.get("id", "Unknown")
+            prompt = self.template.replace("{{WHOLE_DOCUMENT}}", full_document_text).replace("{{CHUNK_TEXT}}", chunk_text)
+            
+            # 1. Try primary client
+            try:
+                response = await self.primary_client.chat.completions.create(
+                    model=self.primary_model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.0,
+                    max_tokens=150
+                )
+                blurb_text = response.choices[0].message.content.strip()
+                if blurb_text:
+                    return (chunk_id, blurb_text)
+            except Exception as primary_err:
+                logger.warning(f"[BlurbGenerator] Primary LLM call failed for chunk {chunk_id} ({primary_err}). Attempting NVIDIA NIM fallback...")
+    
+            # 2. Try NVIDIA NIM fallback client
+            try:
+                response = await self.fallback_client.chat.completions.create(
+                    model=self.fallback_model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.0,
+                    max_tokens=150
+                )
+                blurb_text = response.choices[0].message.content.strip()
+                if blurb_text:
+                    return (chunk_id, blurb_text)
+            except Exception as fallback_err:
+                logger.warning(f"[BlurbGenerator] Fallback NVIDIA NIM call failed for chunk {chunk_id} ({fallback_err}). Using structural heuristic fallback.")
+    
+            # 3. Final structural heuristic fallback
+            heuristic_blurb = generate_blurb_heuristic(chunk, doc_title=chunk_id)
+            return (chunk_id, heuristic_blurb)
 
-        # 2. Try NVIDIA NIM fallback client
-        try:
-            response = await self.fallback_client.chat.completions.create(
-                model=self.fallback_model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.0,
-                max_tokens=150
-            )
-            blurb_text = response.choices[0].message.content.strip()
-            if blurb_text:
-                return (chunk_id, blurb_text)
-        except Exception as fallback_err:
-            logger.warning(f"[BlurbGenerator] Fallback NVIDIA NIM call failed for chunk {chunk_id} ({fallback_err}). Using structural heuristic fallback.")
-
-        # 3. Final structural heuristic fallback
-        heuristic_blurb = generate_blurb_heuristic(chunk, doc_title=chunk_id)
-        return (chunk_id, heuristic_blurb)
-
-    async def generate_blurbs(self, chunks: List[Any], full_document_text: str) -> Dict[str, str]:
-        tasks = [self._generate_single_blurb(chunk, full_document_text) for chunk in chunks]
+    async def generate_blurbs(self, chunks: list[Any], full_document_text: str) -> dict[str, str]:
+        if self.semaphore is None:
+            self.semaphore = asyncio.Semaphore(self.concurrency_limit)
+        tasks = [
+            self._generate_single_blurb(chunk, full_document_text) for chunk in chunks
+        ]
         results = await asyncio.gather(*tasks)
         return dict(results)

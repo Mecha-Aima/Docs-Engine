@@ -103,6 +103,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
     llm_batch_mode: bool = True
+    blurb_concurrency_limit: int = 5
 
     embedding_provider: str = "openrouter"
     embedding_api_key: str = ""
