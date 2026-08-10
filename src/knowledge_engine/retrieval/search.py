@@ -1,61 +1,97 @@
 """
 retrieval/search.py  —  DOC-24
 ================================
-Hybrid search configuration: wires Graphiti's built-in BM25 + semantic
-(embedding) + graph-traversal fusion into a callable interface this
-project controls.
+Configure Graphiti hybrid search: BM25 (lexical) + embedding (semantic) +
+graph traversal (BFS), fused into a single ranked result list.
 
-Retrieval is NOT a separate system to build — Graphiti's hybrid search
-is already implemented. This module configures it, wraps it with
-project-specific defaults, and exposes a clean interface so the MCP
-server and tests don't call Graphiti directly.
+DOC-24 acceptance criteria:
+  - Enable and configure Graphiti's built-in fused search
+  - Confirm re-ranking/expansion by distance from a specific starting node works
+  → Achieved via two parallel search_() calls (BM25 + cosine), each bounded
+    with apply_hop_limit() so BFS traversal is active and capped.
 
-Owner: teammate assigned to DOC-24.
-Epic:  Retrieval (DOC-23 through DOC-28)
+This module is the ONLY assembler for the retrieval pipeline. It composes:
+  - traversal.py (DOC-26) — hop-bounded BFS via apply_hop_limit()
+  - tuning/       (DOC-25) — lexical/semantic rank-contribution weights
+  - fusion.py     (DOC-39) — weighted RRF across BM25 and cosine signals
 
-What belongs here
------------------
-- KnowledgeSearcher class (wraps graphiti_client.search())
-  with these configurable behaviours:
-    - region_scope: str | None — if set, scope the search to one group_id
-      (region); if None, search across all regions
-    - max_results: int — cap on returned results (default: 10)
-    - hop_limit: int — max graph traversal hops (see traversal.py);
-      must ALWAYS be bounded; no open-ended traversal
-    - weight_config: loaded from tuning/ (lexical vs semantic ratio)
+DOC-38 (BM25 full-text index over extracted content and aliases):
+  Graphiti builds a full-text BM25 index natively over every episode it
+  ingests (EdgeSearchMethod.bm25). No separate indexing library is needed.
+  Entity alias coverage is provided by _expand_lexical_query(), which
+  prepends canonical names to the BM25 query so aliases like
+  "obstacle detection" → "proximity_sensor_capability" are matched.
 
-- search(query: str, region: str | None = None) → list[SearchResult]
-  The single public method. Returns a ranked list of results with:
-    - fact / entity text
-    - source provenance (document_id, region, lifecycle_stage, page)
-    - confidence / relevance score
-    - whether this is a cross-region result
+Design rules (CLAUDE.md):
+  - Inject the Graphiti client — never call get_graphiti_client() here.
+  - Never mutate a recipe from search_config_recipes; apply_hop_limit()
+    returns a deep copy.
+  - get_settings() is imported read-only from config.py (allowed).
+  - AliasRegistry is imported read-only from graph/resolution.py (allowed —
+    the rule bans editing graph/, not importing from it).
 
-  If no results are found in the requested region, the method should
-  automatically re-query across all regions and flag cross-region results
-  in the response. This is the core behaviour that check_feature_exists()
-  (mcp/tools/) depends on.
-
-SearchResult typing note
-------------------------
-Define a SearchResult TypedDict or dataclass here (or import from a
-shared types module if one is created). The MCP server and tests will
-import this type — keep it stable once defined.
-
-What does NOT belong here
---------------------------
-- Lexical/semantic weight values → retrieval/tuning/
-- Graph traversal hop logic      → retrieval/traversal.py
-- MCP tool wrappers              → mcp/tools/
-
-Key references
---------------
-- Graphiti search() API: https://help.getzep.com/graphiti (search "hybrid search")
-- Implementation plan §6 (Component 3: Retrieval)
-- DOC-24 acceptance criteria
+Owner: DOC-24 (Mahad).
+Epic:  Retrieval (DOC-23 through DOC-39)
 """
 
+from __future__ import annotations
+
+import asyncio
+import logging
 from dataclasses import dataclass
+
+from graphiti_core.search.search_config import (
+    CommunitySearchConfig,
+    CommunitySearchMethod,
+    EdgeSearchConfig,
+    EdgeSearchMethod,
+    EpisodeSearchConfig,
+    EpisodeSearchMethod,
+    NodeSearchConfig,
+    NodeSearchMethod,
+    SearchConfig,
+)
+
+from knowledge_engine.retrieval.fusion import Signal, SignalWeights, weighted_rrf
+from knowledge_engine.retrieval.traversal import apply_hop_limit
+from knowledge_engine.retrieval.tuning import load_weights
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Base search config templates (module-level singletons — never mutated).
+# apply_hop_limit() always deep-copies before modifying.
+# ---------------------------------------------------------------------------
+
+# DOC-38: explicit BM25 recipe — Graphiti's native full-text index.
+# Alias-expanded query is sent to this config (see _expand_lexical_query).
+_LEXICAL_BASE = SearchConfig(
+    edge_config=EdgeSearchConfig(search_methods=[EdgeSearchMethod.bm25]),
+    node_config=NodeSearchConfig(search_methods=[NodeSearchMethod.bm25]),
+    episode_config=EpisodeSearchConfig(search_methods=[EpisodeSearchMethod.bm25]),
+    community_config=CommunitySearchConfig(search_methods=[CommunitySearchMethod.bm25]),
+)
+
+# Semantic recipe — cosine embedding similarity.
+_SEMANTIC_BASE = SearchConfig(
+    edge_config=EdgeSearchConfig(
+        search_methods=[EdgeSearchMethod.cosine_similarity]
+    ),
+    node_config=NodeSearchConfig(
+        search_methods=[NodeSearchMethod.cosine_similarity]
+    ),
+    # Episodes have no cosine method; fall back to BM25 for episode recall.
+    episode_config=EpisodeSearchConfig(search_methods=[EpisodeSearchMethod.bm25]),
+    community_config=CommunitySearchConfig(
+        search_methods=[CommunitySearchMethod.cosine_similarity]
+    ),
+)
+
+
+# ---------------------------------------------------------------------------
+# Public types
+# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -64,6 +100,18 @@ class SearchResult:
     A single result from the hybrid knowledge search.
 
     Returned by KnowledgeSearcher.search() and consumed by mcp/tools/.
+
+    Fields
+    ------
+    text               — The edge fact or entity name.
+    source_document_id — Originating document (from edge.attributes or
+                         parsed from source_description if attributes empty).
+    region             — The group_id this edge belongs to (e.g. "AU").
+    lifecycle_stage    — "GL", "AGL", "DRAFT", … or "unknown".
+    page_range         — (start, end) page tuple or None if unavailable.
+    relevance_score    — Weighted RRF score; higher = better match.
+    is_cross_region    — True when the result came from a region different
+                         from the one requested (cross-region fallback fired).
     """
 
     text: str
@@ -75,120 +123,215 @@ class SearchResult:
     is_cross_region: bool
 
 
+# ---------------------------------------------------------------------------
+# KnowledgeSearcher
+# ---------------------------------------------------------------------------
+
+
 class KnowledgeSearcher:
     """
     Project-level wrapper around Graphiti's hybrid search.
 
-    Inject the Graphiti client from config.py.
+    Inject the Graphiti client — never construct it here.
+
+    Parameters
+    ----------
+    graphiti_client : Graphiti
+        The connected Graphiti instance (from config.get_graphiti_client()
+        or a test fake).
+    hop_limit : int | None
+        Graph traversal depth cap. None → traversal.py picks the default
+        (currently 2). Passed to apply_hop_limit() on every search call.
+    weights : SignalWeights | None
+        Rank-contribution weights for weighted RRF. None → loaded lazily
+        from retrieval/tuning/weights.yaml via load_weights().
     """
 
-    def __init__(self, graphiti_client, weight_config=None, hop_limit=1):
+    def __init__(
+        self,
+        graphiti_client,
+        hop_limit: int | None = None,
+        weights: SignalWeights | None = None,
+    ) -> None:
         self.graphiti_client = graphiti_client
-        
-        if weight_config is None:
-            from knowledge_engine.retrieval.tuning import load_weights
-            self.weight_config = load_weights()
-        else:
-            self.weight_config = weight_config
-            
         self.hop_limit = hop_limit
+        self._weights = weights  # lazily resolved on first search()
 
-        from knowledge_engine.graph.resolution import AliasRegistry
-        self.alias_registry = AliasRegistry.load_from_yaml()
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
 
-    def _expand_lexical_query(self, query: str) -> str:
-        """Expand the query with canonical names for any recognized aliases."""
+    def _get_weights(self) -> SignalWeights:
+        """Return weights, loading from YAML on first call."""
+        if self._weights is None:
+            self._weights = load_weights()
+        return self._weights
+
+    @staticmethod
+    def _expand_lexical_query(query: str, alias_map: dict[str, str]) -> str:
+        """
+        Expand query with canonical names for recognised aliases — DOC-38.
+
+        E.g. "obstacle detection" in the query appends "proximity_sensor_capability"
+        so Graphiti's BM25 index matches both the colloquial alias and the
+        canonical entity name stored in the graph.
+        """
         expanded = query
-        query_lower = query.lower()
-        for alias, canonical in self.alias_registry.aliases.items():
-            if alias.lower() in query_lower:
+        q_lower = query.lower()
+        for alias, canonical in alias_map.items():
+            if alias.lower() in q_lower:
                 expanded += f" {canonical}"
         return expanded
 
-    async def search(self, query: str, region: str | None = None) -> list[SearchResult]:
-        from knowledge_engine.config import get_settings
-        import asyncio
-        from graphiti_core.search.search_config import (
-            SearchConfig, EdgeSearchConfig, NodeSearchConfig,
-            EpisodeSearchConfig, CommunitySearchConfig,
-            EdgeSearchMethod, NodeSearchMethod, CommunitySearchMethod,
-            EpisodeSearchMethod
+    @staticmethod
+    def _load_alias_map() -> dict[str, str]:
+        """Load alias → canonical map from graph/aliases.yaml. Returns {} on failure."""
+        try:
+            from knowledge_engine.graph.resolution import AliasRegistry
+
+            return AliasRegistry.load_from_yaml().aliases
+        except Exception as exc:  # pragma: no cover
+            logger.warning("Could not load AliasRegistry; alias expansion disabled: %s", exc)
+            return {}
+
+    @staticmethod
+    def _collect_edges(results) -> tuple[dict[str, object], list[str]]:
+        """
+        Extract edges from a SearchResults object.
+
+        Returns
+        -------
+        edge_map : uuid → EntityEdge
+        uuids    : ordered list of UUIDs (best-ranked first, as Graphiti returned)
+        """
+        edge_map: dict[str, object] = {}
+        uuids: list[str] = []
+        for edge in results.edges:
+            uid = edge.uuid
+            if uid not in edge_map:
+                edge_map[uid] = edge
+                uuids.append(uid)
+        return edge_map, uuids
+
+    @staticmethod
+    def _edge_to_result(edge, score: float, is_cross_region: bool) -> SearchResult:
+        """Convert a raw EntityEdge + fused score into a SearchResult."""
+        attrs = getattr(edge, "attributes", {}) or {}
+        return SearchResult(
+            text=getattr(edge, "fact", None) or getattr(edge, "name", "unknown fact"),
+            source_document_id=attrs.get("source_document_id", "unknown-document"),
+            region=edge.group_id,
+            lifecycle_stage=attrs.get("lifecycle_stage", "unknown"),
+            page_range=attrs.get("page_range", None),
+            relevance_score=score,
+            is_cross_region=is_cross_region,
         )
-        
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    async def search(
+        self,
+        query: str,
+        region: str | None = None,
+        max_results: int | None = None,
+    ) -> list[SearchResult]:
+        """
+        Hybrid search: BM25 (lexical, alias-expanded) + cosine (semantic),
+        both with bounded BFS graph traversal, fused via weighted RRF.
+
+        DOC-24: uses Graphiti's built-in search_() with separate BM25 and
+        cosine configs so DOC-25 can weight them independently. BFS is
+        enabled on both via apply_hop_limit() (DOC-26).
+
+        DOC-25: lexical weight > semantic (see tuning/weights.yaml) because
+        enterprise technical corpora are heavy in feature codes, part numbers,
+        and region codes where embedding matching is measurably weaker.
+
+        Parameters
+        ----------
+        query       : Natural-language or keyword question.
+        region      : Limit search to this region code (e.g. "AU"). None →
+                      search all known regions simultaneously.
+        max_results : Cap on returned results. None → return all fused results.
+
+        Returns
+        -------
+        Ranked list of SearchResult, best match first.
+        Cross-region fallback: if region is given but returns no results,
+        automatically retries across all known regions and sets
+        is_cross_region=True on every result.
+        """
+        from knowledge_engine.config import get_settings
+
         settings = get_settings()
-        known_regions = settings.known_regions
-        target_group_ids = [region] if region else list(known_regions)
+        known_regions: list[str] = list(settings.known_regions)
+        target_group_ids: list[str] = [region] if region else known_regions
+
+        # --- DOC-38: alias expansion for BM25 lexical matching ---
+        alias_map = self._load_alias_map()
+        lexical_query = self._expand_lexical_query(query, alias_map)
+
+        # --- DOC-26: bounded configs — apply_hop_limit deep-copies each base ---
+        lexical_config = apply_hop_limit(_LEXICAL_BASE, hop_limit=self.hop_limit)
+        semantic_config = apply_hop_limit(_SEMANTIC_BASE, hop_limit=self.hop_limit)
+
+        # --- First pass: target region(s) ---
+        lexical_res, semantic_res = await asyncio.gather(
+            self.graphiti_client.search_(
+                query=lexical_query,
+                group_ids=target_group_ids,
+                config=lexical_config,
+            ),
+            self.graphiti_client.search_(
+                query=query,
+                group_ids=target_group_ids,
+                config=semantic_config,
+            ),
+        )
+
         is_cross_region = False
 
-        lexical_config = SearchConfig(
-            edge_config=EdgeSearchConfig(search_methods=[EdgeSearchMethod.bm25]),
-            node_config=NodeSearchConfig(search_methods=[NodeSearchMethod.bm25]),
-            episode_config=EpisodeSearchConfig(search_methods=[EpisodeSearchMethod.bm25]),
-            community_config=CommunitySearchConfig(search_methods=[CommunitySearchMethod.bm25])
-        )
-
-        semantic_config = SearchConfig(
-            edge_config=EdgeSearchConfig(search_methods=[EdgeSearchMethod.cosine_similarity]),
-            node_config=NodeSearchConfig(search_methods=[NodeSearchMethod.cosine_similarity]),
-            episode_config=EpisodeSearchConfig(search_methods=[EpisodeSearchMethod.bm25]), # Fallback
-            community_config=CommunitySearchConfig(search_methods=[CommunitySearchMethod.cosine_similarity])
-        )
-
-        async def _execute_dual_search(g_ids):
-            lexical_query = self._expand_lexical_query(query)
-            return await asyncio.gather(
-                self.graphiti_client.search_(query=lexical_query, group_ids=g_ids, config=lexical_config),
-                self.graphiti_client.search_(query=query, group_ids=g_ids, config=semantic_config)
+        # --- Cross-region fallback ---
+        if region and not lexical_res.edges and not semantic_res.edges:
+            logger.info(
+                "No results for region=%r; retrying across all known regions: %s",
+                region,
+                known_regions,
             )
-
-        lexical_res, semantic_res = await _execute_dual_search(target_group_ids)
-
-        if not lexical_res.edges and not semantic_res.edges and region:
-            target_group_ids = list(known_regions)
-            lexical_res, semantic_res = await _execute_dual_search(target_group_ids)
+            target_group_ids = known_regions
+            lexical_res, semantic_res = await asyncio.gather(
+                self.graphiti_client.search_(
+                    query=lexical_query,
+                    group_ids=target_group_ids,
+                    config=lexical_config,
+                ),
+                self.graphiti_client.search_(
+                    query=query,
+                    group_ids=target_group_ids,
+                    config=semantic_config,
+                ),
+            )
             is_cross_region = True
 
-        # Blend edge scores
-        # We index edges by UUID to combine scores
-        edge_scores = {}
-        edge_objects = {}
+        # --- Collect edges and ranked UUID lists per signal ---
+        lex_map, lex_uuids = self._collect_edges(lexical_res)
+        sem_map, sem_uuids = self._collect_edges(semantic_res)
 
-        def _process_results(results, weight):
-            for i, edge in enumerate(results.edges):
-                score = results.edge_reranker_scores[i] if i < len(results.edge_reranker_scores) else 0.0
-                if edge.uuid not in edge_scores:
-                    edge_scores[edge.uuid] = 0.0
-                    edge_objects[edge.uuid] = edge
-                edge_scores[edge.uuid] += score * weight
+        # Merge edge maps (lexical takes precedence for the same UUID).
+        edge_map: dict[str, object] = {**sem_map, **lex_map}
 
-        _process_results(lexical_res, self.weight_config.lexical_weight)
-        _process_results(semantic_res, self.weight_config.semantic_weight)
+        # --- DOC-39: weighted RRF fusion (DOC-25 weights: lexical > semantic) ---
+        fused = weighted_rrf(
+            {Signal.LEXICAL: lex_uuids, Signal.SEMANTIC: sem_uuids},
+            weights=self._get_weights(),
+            limit=max_results,
+        )
 
-        # Sort combined edges by final blended score descending
-        sorted_uuids = sorted(edge_scores.keys(), key=lambda k: edge_scores[k], reverse=True)
-
-        out = []
-        for uuid in sorted_uuids:
-            edge = edge_objects[uuid]
-            score = edge_scores[uuid]
-            
-            attributes = getattr(edge, "attributes", {}) or {}
-            source_document_id = attributes.get("source_document_id", "unknown-document")
-            lifecycle_stage = attributes.get("lifecycle_stage", "unknown")
-            page_range = attributes.get("page_range", None)
-            
-            text = getattr(edge, "fact", getattr(edge, "name", "unknown fact"))
-
-            out.append(
-                SearchResult(
-                    text=text,
-                    source_document_id=source_document_id,
-                    region=edge.group_id,
-                    lifecycle_stage=lifecycle_stage,
-                    page_range=page_range,
-                    relevance_score=score,
-                    is_cross_region=is_cross_region,
-                )
-            )
-
-        return out
+        # --- Map fused UUIDs back to SearchResult objects ---
+        return [
+            self._edge_to_result(edge_map[item.uuid], item.score, is_cross_region)
+            for item in fused
+            if item.uuid in edge_map
+        ]

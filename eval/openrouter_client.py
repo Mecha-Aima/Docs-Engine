@@ -103,9 +103,12 @@ FALLBACK_CHAT_MODELS = (
 )
 
 # Free embedding model. Not listed by /api/v1/models — the `:free` suffix is
-# required; the bare id 404s. Returns 2048 dims.
+# required; the bare id 404s. Returns 2048 dims, but FalkorDB's vector index
+# was initialised with Graphiti's default of 1024 dims — truncate to match.
+# If you wipe the graph and want full 2048-dim precision, change this to 2048
+# AND rebuild indices from scratch (build_indices_and_constraints()).
 DEFAULT_EMBEDDING_MODEL = "nvidia/nemotron-3-embed-1b:free"
-DEFAULT_EMBEDDING_DIM = 2048
+DEFAULT_EMBEDDING_DIM = 1024
 
 
 class FloatEmbedder(OpenAIEmbedder):
