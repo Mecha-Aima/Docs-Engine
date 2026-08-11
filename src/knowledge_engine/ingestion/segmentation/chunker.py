@@ -53,10 +53,59 @@ class Segment:
     caption_of: Optional[str] = None   # this segment IS a caption for segment_id X
     caption_ids: list[str] = field(default_factory=list)  # this segment HAS these caption segment_ids
     footnote_refs: list[str] = field(default_factory=list)  # ids of footnotes this segment cites
+    docling_label: Optional[str] = None  # raw item label from Docling (e.g. "title", "page_header", "formula", "code")
 
     # internal: the source Docling item this segment was built from (used for
     # native caption resolution). Not part of the public API / equality.
     _source_item: object = field(default=None, repr=False, compare=False)
+
+
+def should_skip_extraction(
+    segment: Segment,
+    min_chars: int = 50,
+    min_words: int = 8,
+) -> bool:
+    """Determine whether a segment is low-value and should skip LLM extraction & Graphiti episode submission.
+
+    Rules:
+    1. Skip furniture / headers / footers (page_header, page_footer, header, footer, furniture).
+    2. Skip headings & titles (title, section_header, SegmentType.HEADING).
+    3. Skip linked captions (caption_of is not None).
+    4. Skip short footnotes (footnote label with < 30 chars).
+    5. Skip micro-fragments / whitespace paragraphs (< min_chars or < min_words),
+       UNLESS docling_label/segment_type is table, picture/figure, formula, or code.
+    """
+    label = (segment.docling_label or "").lower()
+
+    # Rule 1: Page headers, footers, and furniture
+    if label in {"page_header", "page_footer", "header", "footer", "furniture"}:
+        return True
+
+    # Rule 2: Headings and section titles
+    if segment.segment_type == SegmentType.HEADING or label in {"title", "section_header"}:
+        return True
+
+    # Rule 3: Captions attached to tables/figures
+    if segment.caption_of is not None:
+        return True
+
+    clean_text = segment.text.strip()
+    if not clean_text:
+        return True
+
+    # Rule 4: Short footnotes
+    if label == "footnote" and len(clean_text) < 30:
+        return True
+
+    # High-value structured types that should never be skipped based on length alone
+    if segment.segment_type in (SegmentType.TABLE, SegmentType.FIGURE) or label in {"table", "picture", "formula", "code"}:
+        return False
+
+    # Rule 5: Micro-fragments / low-density text
+    if len(clean_text) < min_chars and len(clean_text.split()) < min_words:
+        return True
+
+    return False
 
 
 class LayoutSegmenter:
@@ -116,6 +165,7 @@ class LayoutSegmenter:
                     level=level,
                     page_no=page_no,
                     order_index=order,
+                    docling_label=label,
                     _source_item=item,
                 )
             )
@@ -134,7 +184,7 @@ class LayoutSegmenter:
 
         return segments
 
-    def _render_item_text(self, item, seg_type: SegmentType, doc) -> str:
+    def _render_item_text(self, item, seg_type: SegmentType, doc):
         if seg_type == SegmentType.TABLE:
             # keep the table intact as ONE unit — never split rows/cols apart.
             export = getattr(item, "export_to_markdown", None)

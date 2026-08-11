@@ -32,6 +32,7 @@ Verified against graphiti-core 0.29.3
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import suppress
 from functools import lru_cache
 from typing import Annotated, Any, Literal
@@ -73,6 +74,12 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
+
+    # --- Rate limiting and Extraction Tuning (DOC-48, DOC-51) --------------
+    blurb_concurrency_limit: int = 5
+    semaphore_limit: int = Field(default=5, validation_alias="SEMAPHORE_LIMIT")
+    skip_extraction_min_chars: int = Field(default=50, validation_alias="SKIP_EXTRACTION_MIN_CHARS")
+    skip_extraction_min_words: int = Field(default=5, validation_alias="SKIP_EXTRACTION_MIN_WORDS")
 
     # --- Graph database (DOC-16) -------------------------------------------
     graph_backend: GraphBackend = "falkordb"
@@ -194,7 +201,9 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Return the singleton Settings instance."""
-    return Settings()
+    settings = Settings()
+    os.environ["SEMAPHORE_LIMIT"] = str(settings.semaphore_limit)
+    return settings
 
 
 # ---------------------------------------------------------------------------
@@ -600,3 +609,4 @@ def get_fallback_llm_client() -> Any:
         api_key=settings.fallback_api_key or "missing-fallback-api-key",
         base_url=settings.fallback_base_url,
     )
+

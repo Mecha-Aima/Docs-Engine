@@ -3,7 +3,7 @@ from datetime import datetime
 
 from graphiti_core.nodes import EpisodeType
 
-from knowledge_engine.graph.mapper import build_episode_kwargs
+from knowledge_engine.graph.mapper import build_episode_kwargs, parse_edge_attributes
 
 
 @dataclass
@@ -54,3 +54,41 @@ def test_build_episode_kwargs_maps_metadata_to_graphiti_episode() -> None:
     assert kwargs["edge_types"]
     assert kwargs["edge_type_map"][("Entity", "Entity")] == ["RelatedTo"]
     assert "provenance" in kwargs["custom_extraction_instructions"]
+
+
+def test_parse_edge_attributes_from_dict_and_object() -> None:
+    dict_edge = {
+        "attributes": {
+            "source_document_id": "DOC-123",
+            "lifecycle_stage": "GL",
+            "page_range": [1, 5],
+        }
+    }
+    parsed = parse_edge_attributes(dict_edge)
+    assert parsed == {
+        "source_document_id": "DOC-123",
+        "lifecycle_stage": "GL",
+        "page_range": [1, 5],
+    }
+
+    class FakeEdge:
+        attributes = {
+            "source_document_id": "DOC-456",
+            "lifecycle_stage": "AGL",
+            "page_range": (10, 12),
+        }
+
+    parsed_obj = parse_edge_attributes(FakeEdge())
+    assert parsed_obj == {
+        "source_document_id": "DOC-456",
+        "lifecycle_stage": "AGL",
+        "page_range": (10, 12),
+    }
+
+    parsed_empty = parse_edge_attributes({})
+    assert parsed_empty == {
+        "source_document_id": "unknown-document",
+        "lifecycle_stage": "unknown",
+        "page_range": None,
+    }
+
