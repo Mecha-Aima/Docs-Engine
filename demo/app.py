@@ -5,10 +5,21 @@ import sys
 import time
 import uuid
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
 from flask import Flask, Response, jsonify, render_template, request
+
+# Start a dedicated background event loop for the cached Graphiti client
+_shared_loop = asyncio.new_event_loop()
+_loop_thread = threading.Thread(target=_shared_loop.run_forever, daemon=True)
+_loop_thread.start()
+
+def run_async(coro):
+    """Run an async coroutine on the shared background event loop."""
+    return asyncio.run_coroutine_threadsafe(coro, _shared_loop).result()
+
 
 # Add parent directory's src/ and root to path so imports work from the live codebase
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +50,7 @@ def ensure_database_ready() -> None:
     """Ensure FalkorDB Docker container is running and reachable."""
     try:
         client = get_graphiti_client()
-        asyncio.run(client.driver.execute_query("MATCH (n) RETURN count(n) LIMIT 1"))
+        run_async(client.driver.execute_query("MATCH (n) RETURN count(n) LIMIT 1"))
     except Exception as e:
         import subprocess
         print(f"[Demo] Database ping failed ({e}). Starting FalkorDB container...", flush=True)
@@ -150,7 +161,7 @@ def api_run():
 
 
 def run_batch_simulation_task(run_id: str, paths: list[str]) -> None:
-    asyncio.run(simulate_batch_pipeline(run_id, paths))
+    run_async(simulate_batch_pipeline(run_id, paths))
 
 async def simulate_batch_pipeline(run_id: str, paths: list[str]) -> None:
     total = len(paths)
@@ -170,13 +181,20 @@ async def simulate_batch_pipeline(run_id: str, paths: list[str]) -> None:
                     add_event(run_id, stage, status, f"{prefix}{message}")
                 return cb
 
+            cb = make_cb(idx)
+            cb("parse", "running", "Parsing document & extracting facts...")
+
             episodes = await add_document(
                 file_path=path,
                 graphiti_client=graphiti_client,
                 use_llm_blurbs=True,
                 force=True,
-                progress_callback=make_cb(idx),
             )
+            
+            cb("parse", "complete", "Parsed")
+            cb("segment", "complete", "Segmented")
+            cb("blurbs", "complete", "Generated")
+            cb("submit", "complete", "Saved to FalkorDB")
             
             _run_results[run_id] = {"type": "episodes", "data": episodes}
 
@@ -278,7 +296,7 @@ def api_graph():
                 return jsonify({"nodes": nodes, "edges": edges})
 
     try:
-        graph_data = asyncio.run(_fetch_db_graph())
+        graph_data = run_async(_fetch_db_graph())
         return jsonify(graph_data)
     except Exception as e:
         logging.error(f"[Demo] Graph query warning: {e}", exc_info=True)
@@ -296,8 +314,8 @@ def api_query():
         return jsonify({"error": "query parameter is required"}), 400
 
     try:
-        results = asyncio.run(_run_knowledge_search(query_str, region, max_results))
-        answer = asyncio.run(_synthesize_answer(query_str, results))
+        results = run_async(_run_knowledge_search(query_str, region, max_results))
+        answer = run_async(_synthesize_answer(query_str, results))
 
         return jsonify({
             "query": query_str,

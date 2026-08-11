@@ -3,102 +3,179 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Knowledge Engine Demo</title>
+    <title>Knowledge Engine</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
     <style>
         :root {
-            --bg: #0d1117;
-            --surface: rgba(22, 27, 34, 0.7);
-            --border: rgba(255, 255, 255, 0.1);
-            --text-main: #e6edf3;
-            --text-muted: #8b949e;
-            --accent: #58a6ff;
-            --success: #238636;
-            --error: #f85149;
-            --font-ui: 'Inter', sans-serif;
-            --font-mono: 'JetBrains Mono', monospace;
+            /* Layered surfaces — warm off-white, never flat/pure white */
+            --bg: #f7f7f5;
+            --surface-1: #ffffff;
+            --surface-2: #fbfbfa;
+            --surface-3: #f1f1ee;
+            --border: rgba(20, 20, 22, 0.08);
+            --border-strong: rgba(20, 20, 22, 0.14);
+
+            --text-primary: #101012;
+            --text-secondary: #46464e;
+            --text-tertiary: #74747c;
+
+            /* Accent: indigo — not generic blue, not monochrome */
+            --accent: #4f46e5;
+            --accent-strong: #4338ca;
+            --accent-wash: rgba(79, 70, 229, 0.08);
+            --accent-border: rgba(79, 70, 229, 0.3);
+
+            --success: #0f9d63;
+            --success-wash: rgba(15, 157, 99, 0.08);
+            --warning: #b7791f;
+            --error: #dc3d4b;
+
+            --shadow-card: 0 1px 2px rgba(20, 20, 22, 0.04), 0 8px 24px -12px rgba(20, 20, 22, 0.08);
+
+            --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
+            --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+            /* Skill-mandated easing curves */
+            --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+            --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
         }
 
+        * { box-sizing: border-box; }
+
         body {
-            background-color: var(--bg);
-            color: var(--text-main);
+            background:
+                radial-gradient(ellipse 900px 500px at 15% -10%, rgba(79, 70, 229, 0.05), transparent 60%),
+                var(--bg);
+            color: var(--text-primary);
             font-family: var(--font-ui);
             margin: 0;
             padding: 0;
             display: flex;
             justify-content: center;
+            min-height: 100vh;
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+            font-feature-settings: "cv11", "ss01";
         }
 
         .container {
             width: 100%;
-            max-width: 1200px;
-            padding: 2rem;
+            max-width: 1080px;
+            padding: 4rem 2rem 6rem;
             display: flex;
             flex-direction: column;
-            gap: 2rem;
+            gap: 1.5rem;
+        }
+
+        .row-split {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.5rem;
+            align-items: stretch;
+        }
+
+        @media (max-width: 820px) {
+            .row-split { grid-template-columns: 1fr; }
         }
 
         header {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            border-bottom: 1px solid var(--border);
-            padding-bottom: 1rem;
+            padding-bottom: 2rem;
         }
 
         .title {
-            font-size: 1.5rem;
-            font-weight: 600;
-            letter-spacing: -0.5px;
+            font-size: 1.65rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+        }
+
+        .title-mark {
+            width: 26px;
+            height: 26px;
+            border-radius: 7px;
+            background: linear-gradient(135deg, var(--accent), #8b7cf6);
+            display: inline-block;
+            flex-shrink: 0;
         }
 
         .badge {
-            background: rgba(88, 166, 255, 0.1);
-            color: var(--accent);
-            padding: 0.25rem 0.75rem;
+            background: var(--surface-3);
+            color: var(--text-primary);
+            padding: 0.4rem 0.85rem 0.4rem 0.7rem;
             border-radius: 9999px;
-            font-size: 0.85rem;
-            font-weight: 500;
+            font-size: 0.75rem;
+            font-weight: 700;
             display: flex;
             align-items: center;
             gap: 0.5rem;
+            border: 1px solid var(--border-strong);
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
         }
+
         .badge::before {
             content: "";
             display: block;
-            width: 8px;
-            height: 8px;
-            background: var(--accent);
+            width: 6px;
+            height: 6px;
+            background: var(--success);
             border-radius: 50%;
-            box-shadow: 0 0 8px var(--accent);
+            box-shadow: 0 0 0 3px var(--success-wash);
         }
 
+        /* ---------- Cards ---------- */
         .card {
-            background: var(--surface);
-            backdrop-filter: blur(10px);
+            background: var(--surface-1);
             border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 1.5rem;
+            border-radius: 14px;
+            padding: 1.75rem 2rem;
+            box-shadow: var(--shadow-card);
+            transition: border-color 250ms var(--ease-out), box-shadow 250ms var(--ease-out);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .card:hover {
+            border-color: var(--border-strong);
+        }
+
+        .row-split .card {
+            height: 100%;
         }
 
         .card-title {
-            font-size: 0.85rem;
+            font-size: 1.05rem;
             text-transform: uppercase;
-            letter-spacing: 1px;
-            color: var(--text-muted);
-            margin-top: 0;
-            margin-bottom: 1rem;
-            font-weight: 600;
+            letter-spacing: 0.06em;
+            color: var(--text-primary);
+            margin: 0 0 1.5rem 0;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
         }
 
+        .card-title .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--accent);
+            display: inline-block;
+        }
+
+        /* ---------- Form elements ---------- */
         .form-row {
             display: flex;
-            gap: 1rem;
-            align-items: flex-end;
-            margin-bottom: 1rem;
+            gap: 0.75rem;
+            align-items: stretch;
         }
 
         .input-group {
@@ -109,186 +186,331 @@
         }
 
         label {
-            font-size: 0.85rem;
-            color: var(--text-muted);
+            font-size: 0.8rem;
+            color: var(--text-secondary);
         }
 
         input[type="text"], select {
-            background: rgba(0,0,0,0.2);
+            background: var(--surface-1);
             border: 1px solid var(--border);
-            color: var(--text-main);
-            padding: 0.75rem 1rem;
-            border-radius: 6px;
+            color: var(--text-primary);
+            padding: 0.7rem 0.95rem;
+            border-radius: 9px;
             font-family: var(--font-mono);
-            font-size: 0.9rem;
+            font-size: 0.82rem;
             outline: none;
-            transition: border-color 0.2s;
+            transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out), background 180ms var(--ease-out);
+            width: 100%;
+            height: 44px;
         }
+
+        input[type="text"]::placeholder {
+            color: var(--text-tertiary);
+        }
+
         input[type="text"]:focus, select:focus {
-            border-color: var(--accent);
+            border-color: var(--accent-border);
+            background: var(--surface-2);
+            box-shadow: 0 0 0 3px var(--accent-wash);
         }
-        
+
+        select {
+            font-family: var(--font-ui);
+            appearance: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239a9aa4' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 0.9rem center;
+            padding-right: 2.2rem;
+            cursor: pointer;
+        }
+
         select option {
-            background-color: #ffffff;
-            color: #000000;
+            background-color: #17171b;
+            color: var(--text-primary);
         }
 
         button {
             background: var(--accent);
-            color: #000;
-            border: none;
-            padding: 0.75rem 1.5rem;
-            border-radius: 6px;
+            color: #ffffff;
+            border: 1px solid transparent;
+            padding: 0.7rem 1.35rem;
+            border-radius: 9px;
             font-family: var(--font-ui);
             font-weight: 600;
-            font-size: 0.95rem;
+            font-size: 0.85rem;
             cursor: pointer;
-            transition: opacity 0.2s;
-            height: 45px;
-        }
-        button:hover {
-            opacity: 0.9;
-        }
-        button:disabled {
-            background: var(--text-muted);
-            cursor: not-allowed;
-            opacity: 0.5;
-        }
-        button.secondary {
-            background: rgba(255,255,255,0.1);
-            color: var(--text-main);
-            border: 1px solid var(--border);
-        }
-        button.secondary:hover {
-            background: rgba(255,255,255,0.2);
+            transition: transform 140ms var(--ease-out), opacity 180ms var(--ease-out), background 180ms var(--ease-out);
+            height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            white-space: nowrap;
+            letter-spacing: 0.01em;
         }
 
-        .demo-options {
-            border-top: 1px dashed var(--border);
-            padding-top: 1rem;
+        @media (hover: hover) and (pointer: fine) {
+            button:hover { background: var(--accent-strong); color: #ffffff; }
+        }
+
+        button:active { transform: scale(0.97); }
+
+        button:disabled {
+            background: var(--surface-3);
+            color: var(--text-tertiary);
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        button.secondary {
+            background: var(--surface-2);
+            color: var(--text-primary);
+            border: 1px solid var(--border);
+            font-weight: 500;
+        }
+
+        @media (hover: hover) and (pointer: fine) {
+            button.secondary:hover {
+                background: var(--surface-3);
+                border-color: var(--border-strong);
+                color: var(--text-primary);
+            }
+        }
+
+        /* ---------- Dropzone ---------- */
+        #drop-zone {
+            border: 1px dashed var(--border-strong);
+            border-radius: 12px;
+            padding: 2.25rem 1.5rem;
+            text-align: center;
+            background: var(--surface-1);
+            cursor: pointer;
+            transition: background 200ms var(--ease-out), border-color 200ms var(--ease-out), transform 140ms var(--ease-out);
+        }
+
+        @media (hover: hover) and (pointer: fine) {
+            #drop-zone:hover {
+                background: var(--surface-2);
+                border-color: var(--accent-border);
+            }
+        }
+
+        #drop-zone:active { transform: scale(0.995); }
+
+        .drop-icon {
+            width: 34px;
+            height: 34px;
+            margin: 0 auto 0.85rem;
+            border-radius: 9px;
+            background: var(--accent-wash);
+            border: 1px solid var(--accent-border);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--accent-strong);
+            font-size: 1rem;
+        }
+
+        .drop-title {
+            font-size: 1.05rem;
+            font-weight: 700;
+            margin-bottom: 0.3rem;
+            color: var(--text-primary);
+        }
+
+        .drop-sub {
+            font-size: 0.88rem;
+            color: var(--text-secondary);
+            font-weight: 500;
+        }
+
+        .divider-row {
             display: flex;
             align-items: center;
             gap: 1rem;
+            margin: 1.25rem 0;
         }
 
-        /* Pipeline Visual */
+        .divider-row .line {
+            flex: 1;
+            border-bottom: 1px solid var(--border-strong);
+        }
+
+        .divider-row span {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            font-weight: 700;
+        }
+
+        /* ---------- Pipeline stepper ---------- */
+        #pipeline-card {
+            opacity: 0.55;
+            transition: opacity 300ms var(--ease-out);
+        }
+
+        #pipeline-card.active { opacity: 1; }
+
         .pipeline {
             display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            margin-top: 2rem;
-            margin-bottom: 1rem;
-            position: relative;
-        }
-        
-        .pipeline::before {
-            content: '';
-            position: absolute;
-            top: 20px;
-            left: 10%;
-            right: 10%;
-            height: 2px;
-            background: var(--border);
-            z-index: 0;
+            flex-direction: column;
+            margin-top: 0.25rem;
         }
 
         .stage {
             display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 0.5rem;
+            flex-direction: row;
+            align-items: flex-start;
+            gap: 0.9rem;
             position: relative;
-            z-index: 1;
-            width: 25%;
         }
 
         .stage-icon {
-            width: 40px;
-            height: 40px;
+            flex-shrink: 0;
+        }
+
+        .stage-text {
+            display: flex;
+            flex-direction: column;
+            gap: 0.15rem;
+            padding-top: 0.35rem;
+        }
+
+        .stage-label { text-align: left; }
+        .stage-subtext { text-align: left; max-width: none; }
+
+        .pipeline-line {
+            width: 1.5px;
+            height: 24px;
+            background: var(--border-strong);
+            margin-left: 18px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .pipeline-line::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: var(--success);
+            transform: scaleY(0);
+            transform-origin: top;
+            transition: transform 500ms var(--ease-in-out);
+        }
+
+        .pipeline-line.filled::after { transform: scaleY(1); }
+
+        .stage-icon {
+            width: 38px;
+            height: 38px;
             border-radius: 50%;
-            background: var(--bg);
-            border: 2px solid var(--border);
+            background: var(--surface-1);
+            border: 1.5px solid var(--border-strong);
             display: flex;
             align-items: center;
             justify-content: center;
-            font-weight: bold;
-            font-size: 1.2rem;
-            transition: all 0.3s ease;
-            color: var(--text-muted);
+            font-weight: 700;
+            font-size: 0.95rem;
+            transition: border-color 350ms var(--ease-out), color 350ms var(--ease-out), background 350ms var(--ease-out), box-shadow 350ms var(--ease-out), transform 350ms var(--ease-out);
+            color: var(--text-secondary);
         }
 
         .stage.running .stage-icon {
-            border-color: var(--accent);
-            color: var(--accent);
-            box-shadow: 0 0 15px rgba(88, 166, 255, 0.3);
-            animation: pulse 1.5s infinite;
+            border-color: var(--accent-border);
+            color: var(--accent-strong);
+            background: var(--accent-wash);
+            box-shadow: 0 0 0 4px var(--accent-wash);
+            animation: soft-pulse 1.8s var(--ease-in-out) infinite;
         }
 
         .stage.complete .stage-icon {
-            border-color: var(--success);
-            color: var(--success);
-            background: rgba(35, 134, 54, 0.1);
+            border-color: transparent;
+            color: #ffffff;
+            background: var(--success);
         }
 
         .stage.error .stage-icon {
-            border-color: var(--error);
+            border-color: rgba(242, 112, 122, 0.4);
             color: var(--error);
+            background: rgba(242, 112, 122, 0.1);
         }
 
         .stage-label {
-            font-weight: 600;
-            letter-spacing: 1px;
+            font-weight: 700;
+            letter-spacing: 0.03em;
+            font-size: 0.92rem;
+            color: var(--text-primary);
+            transition: color 350ms var(--ease-out);
             text-transform: uppercase;
-            font-size: 0.85rem;
-            color: var(--text-muted);
         }
-        .stage.running .stage-label { color: var(--accent); }
+        .stage.running .stage-label { color: var(--accent-strong); }
         .stage.complete .stage-label { color: var(--success); }
-        
+        .stage.error .stage-label { color: var(--error); }
+
         .stage-subtext {
-            font-size: 0.75rem;
-            color: var(--text-muted);
+            font-size: 0.85rem;
+            color: var(--text-secondary);
             text-align: center;
-            min-height: 2lh; /* reserve 2 lines */
+            min-height: 2lh;
+            opacity: 1;
+            transition: color 350ms var(--ease-out), opacity 350ms var(--ease-out);
+            max-width: 130px;
+            font-weight: 500;
         }
-        .stage.running .stage-subtext { color: var(--text-main); }
+        .stage.running .stage-subtext { color: var(--text-primary); opacity: 1; }
 
-        @keyframes pulse {
-            0% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.4); }
-            70% { box-shadow: 0 0 0 10px rgba(88, 166, 255, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0); }
+        @keyframes soft-pulse {
+            0%, 100% { box-shadow: 0 0 0 4px var(--accent-wash); }
+            50% { box-shadow: 0 0 0 8px rgba(110, 123, 242, 0.06); }
         }
 
-        /* Graph Explorer */
+        /* ---------- Graph explorer ---------- */
         .graph-header {
             display: flex;
             justify-content: space-between;
-            align-items: baseline;
-            margin-bottom: 1rem;
+            align-items: center;
+            margin-bottom: 1.25rem;
+            gap: 1rem;
         }
-        
+
         .graph-stats {
-            font-size: 0.85rem;
-            color: var(--text-muted);
+            font-size: 0.82rem;
+            color: var(--text-secondary);
+            line-height: 1.6;
+            margin-bottom: 1.25rem;
         }
-        
+
         .graph-toolbar {
             display: flex;
             gap: 0.5rem;
             align-items: center;
+            flex-shrink: 0;
+        }
+
+        .graph-toolbar input[type="text"] {
+            height: 36px;
+            padding: 0.5rem 0.85rem;
+            font-family: var(--font-ui);
+            font-size: 0.8rem;
+        }
+
+        .graph-toolbar button {
+            height: 36px;
+            padding: 0 0.9rem;
+            font-size: 0.78rem;
         }
 
         .graph-zone {
             display: flex;
-            gap: 1rem;
-            height: 500px;
+            gap: 1.25rem;
+            height: 480px;
         }
-        
+
         #graph-container {
             flex: 1;
-            background: rgba(0,0,0,0.2);
+            background: radial-gradient(ellipse at 50% 40%, rgba(79, 70, 229, 0.04), transparent 60%), var(--surface-3);
             border: 1px solid var(--border);
-            border-radius: 8px;
+            border-radius: 12px;
             overflow: hidden;
             display: flex;
             align-items: center;
@@ -297,197 +519,348 @@
 
         .empty-state {
             text-align: center;
-            color: var(--text-muted);
+            color: var(--text-secondary);
             display: flex;
             flex-direction: column;
-            gap: 1rem;
+            align-items: center;
+            gap: 0.9rem;
+            font-size: 0.88rem;
         }
+
         .empty-state-icon {
-            font-size: 2rem;
-            opacity: 0.5;
+            width: 42px;
+            height: 42px;
+            border-radius: 11px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--text-tertiary);
+            font-size: 1.2rem;
+        }
+
+        .empty-state-title {
+            color: var(--text-primary);
+            font-weight: 500;
+        }
+
+        .empty-state-sub {
+            color: var(--text-tertiary);
+            font-size: 0.8rem;
+            max-width: 240px;
         }
 
         .details-panel {
-            width: 300px;
-            background: rgba(0,0,0,0.2);
+            width: 280px;
+            background: var(--surface-1);
             border: 1px solid var(--border);
-            border-radius: 8px;
+            border-radius: 12px;
             padding: 1.5rem;
             display: flex;
             flex-direction: column;
             gap: 1rem;
             overflow-y: auto;
+            flex-shrink: 0;
         }
 
         .details-title {
-            font-size: 1.1rem;
+            font-size: 1rem;
             font-weight: 600;
-            color: var(--text-main);
-            word-break: break-all;
+            color: var(--text-primary);
+            word-break: break-word;
             margin: 0;
-            padding-bottom: 0.5rem;
+            padding-bottom: 1rem;
             border-bottom: 1px solid var(--border);
+            line-height: 1.4;
         }
 
         .prop-row {
             display: flex;
             flex-direction: column;
-            gap: 0.25rem;
+            gap: 0.3rem;
         }
         .prop-label {
-            font-size: 0.75rem;
+            font-size: 0.65rem;
             text-transform: uppercase;
-            color: var(--text-muted);
-            letter-spacing: 0.5px;
+            color: var(--text-tertiary);
+            letter-spacing: 0.07em;
+            font-weight: 600;
         }
         .prop-value {
             font-family: var(--font-mono);
-            font-size: 0.85rem;
+            font-size: 0.8rem;
+            color: var(--text-primary);
         }
-        
+
         .blurb-box {
-            background: rgba(255, 255, 255, 0.05);
+            background: var(--surface-2);
             border: 1px solid var(--border);
-            border-radius: 6px;
+            border-radius: 9px;
             padding: 1rem;
-            margin: 1rem 0;
-            position: relative;
+            margin: 0.25rem 0;
         }
-        
+
         .blurb-title {
-            font-size: 0.7rem;
+            font-size: 0.63rem;
             text-transform: uppercase;
-            letter-spacing: 1px;
-            color: var(--text-muted);
-            margin-bottom: 0.5rem;
+            letter-spacing: 0.07em;
+            color: var(--text-tertiary);
+            margin-bottom: 0.6rem;
             font-weight: 600;
         }
-        
+
         .blurb-content {
-            font-size: 0.9rem;
-            line-height: 1.5;
-            color: var(--text-main);
+            font-size: 0.84rem;
+            line-height: 1.6;
+            color: var(--text-primary);
         }
-        
-        .inline-props {
+
+        /* ---------- Q&A ---------- */
+        .qa-row {
             display: flex;
-            gap: 1rem;
+            gap: 0.65rem;
+            margin-bottom: 1.25rem;
+        }
+
+        .qa-row input[type="text"] { flex: 1; }
+        .qa-row select { max-width: 165px; }
+
+        #query-answer-card {
+            background: var(--success-wash);
+            border: 1px solid rgba(52, 211, 153, 0.25);
+            border-radius: 10px;
+            padding: 1.25rem;
+            opacity: 1;
+            transform: translateY(0);
+            transition: opacity 400ms var(--ease-out), transform 400ms var(--ease-out);
+        }
+
+        @starting-style {
+            #query-answer-card { opacity: 0; transform: translateY(10px); }
+        }
+
+        .answer-head {
+            display: flex;
             align-items: center;
+            justify-content: space-between;
+            margin-bottom: 0.65rem;
         }
-        
-        .hidden {
-            display: none !important;
+
+        .answer-label {
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: var(--success);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
         }
+
+        .cross-region-badge {
+            background: rgba(245, 185, 77, 0.15);
+            color: var(--warning);
+            font-size: 0.68rem;
+            padding: 0.25rem 0.55rem;
+            border-radius: 5px;
+            font-weight: 600;
+        }
+
+        #query-answer-text {
+            font-size: 0.92rem;
+            line-height: 1.65;
+            color: var(--text-primary);
+            white-space: pre-wrap;
+        }
+
+        .facts-header {
+            font-size: 0.78rem;
+            font-weight: 600;
+            margin-bottom: 0.85rem;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        .fact-card {
+            background: var(--surface-1);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 1rem;
+            font-size: 0.85rem;
+            opacity: 1;
+            transform: translateY(0);
+            transition: background 180ms var(--ease-out), border-color 180ms var(--ease-out), opacity 400ms var(--ease-out), transform 400ms var(--ease-out);
+        }
+
+        @starting-style {
+            .fact-card { opacity: 0; transform: translateY(10px); }
+        }
+
+        @media (hover: hover) and (pointer: fine) {
+            .fact-card:hover {
+                background: var(--surface-2);
+                border-color: var(--border-strong);
+            }
+        }
+
+        .fact-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.5rem;
+        }
+
+        .fact-score {
+            font-weight: 600;
+            color: var(--accent-strong);
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+        }
+
+        .fact-region {
+            background: var(--accent-wash);
+            color: var(--accent-strong);
+            font-size: 0.68rem;
+            padding: 0.2rem 0.5rem;
+            border-radius: 5px;
+            margin-right: 0.5rem;
+            font-weight: 500;
+        }
+
+        .fact-source {
+            color: var(--text-tertiary);
+            font-size: 0.75rem;
+        }
+
+        .fact-text {
+            color: var(--text-primary);
+            line-height: 1.5;
+        }
+
+        .hidden { display: none !important; }
     </style>
 </head>
 <body>
 
 <div class="container">
     <header>
-        <div class="title">Knowledge Engine</div>
-        <div class="badge">LOCAL DEMO</div>
+        <div class="title"><span class="title-mark"></span>Knowledge Engine</div>
+        <div class="badge">Local Demo</div>
     </header>
 
+    <div class="row-split">
     <!-- Zone 1: Ingestion -->
     <div class="card">
-        <h2 class="card-title">Document Source</h2>
-        
-        <div style="display: flex; flex-direction: column; gap: 1rem;">
-            <!-- File Upload Drop Zone -->
-            <div id="drop-zone" style="border: 2px dashed var(--border); border-radius: 8px; padding: 1.5rem; text-align: center; background: rgba(255,255,255,0.02); cursor: pointer; transition: all 0.2s;" onclick="document.getElementById('file-upload-input').click()">
-                <div style="font-size: 1.2rem; font-weight: 500; margin-bottom: 0.25rem;">📁 Upload Document(s) (.md, .pdf, .docx, .txt)</div>
-                <div style="font-size: 0.85rem; color: var(--text-muted);">Click or drag & drop one or multiple files here to run batch live ingestion</div>
+        <h2 class="card-title"><span class="dot"></span>Document Source</h2>
+
+        <div style="display: flex; flex-direction: column;">
+            <div id="drop-zone" onclick="document.getElementById('file-upload-input').click()">
+                <div class="drop-icon">↑</div>
+                <div class="drop-title">Upload document(s)</div>
+                <div class="drop-sub">.md, .pdf, .docx, .txt — click or drag &amp; drop to run batch ingestion</div>
                 <input type="file" id="file-upload-input" style="display: none;" accept=".md,.pdf,.docx,.txt" multiple onchange="handleFileUpload(this.files)">
             </div>
 
-            <div style="display: flex; align-items: center; gap: 1rem; margin: 0.25rem 0;">
-                <div style="flex: 1; border-bottom: 1px solid var(--border);"></div>
-                <span style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase;">or choose local file path</span>
-                <div style="flex: 1; border-bottom: 1px solid var(--border);"></div>
+            <div class="divider-row">
+                <div class="line"></div>
+                <span>or local path</span>
+                <div class="line"></div>
             </div>
 
-            <div class="form-row">
-                <div class="input-group">
-                    <input type="text" id="filepath" placeholder="Enter relative file path (e.g. tests/test_docs/_index.md)...">
-                </div>
-                <select id="sample-select" style="max-width: 250px;">
-                    <option value="">-- Sample Documents --</option>
+            <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                <input type="text" id="filepath" placeholder="tests/test_docs/_index.md">
+                <select id="sample-select">
+                    <option value="">Sample documents</option>
                 </select>
-                <button id="run-btn" onclick="runPipeline()">Run Pipeline →</button>
+                <button id="run-btn" onclick="runPipeline()" style="width: 100%;">Run Pipeline →</button>
             </div>
         </div>
     </div>
 
     <!-- Zone 2: Pipeline -->
-    <div class="card" id="pipeline-card" style="opacity: 0.5; pointer-events: none; transition: opacity 0.3s;">
-        <h2 class="card-title">Ingestion Pipeline</h2>
-        
+    <div class="card" id="pipeline-card">
+        <h2 class="card-title"><span class="dot"></span>Ingestion Pipeline</h2>
+
         <div class="pipeline">
             <div class="stage pending" id="stage-parse">
-                <div class="stage-icon">○</div>
-                <div class="stage-label">Parse</div>
-                <div class="stage-subtext" id="subtext-parse">Pending</div>
+                <div class="stage-icon">1</div>
+                <div class="stage-text">
+                    <div class="stage-label">Parse</div>
+                    <div class="stage-subtext" id="subtext-parse">Pending</div>
+                </div>
             </div>
+            <div class="pipeline-line" id="line-1"></div>
             <div class="stage pending" id="stage-segment">
-                <div class="stage-icon">○</div>
-                <div class="stage-label">Segment</div>
-                <div class="stage-subtext" id="subtext-segment">Pending</div>
+                <div class="stage-icon">2</div>
+                <div class="stage-text">
+                    <div class="stage-label">Segment</div>
+                    <div class="stage-subtext" id="subtext-segment">Pending</div>
+                </div>
             </div>
+            <div class="pipeline-line" id="line-2"></div>
             <div class="stage pending" id="stage-blurbs">
-                <div class="stage-icon">○</div>
-                <div class="stage-label">Blurbs</div>
-                <div class="stage-subtext" id="subtext-blurbs">Pending</div>
+                <div class="stage-icon">3</div>
+                <div class="stage-text">
+                    <div class="stage-label">Blurbs</div>
+                    <div class="stage-subtext" id="subtext-blurbs">Pending</div>
+                </div>
             </div>
+            <div class="pipeline-line" id="line-3"></div>
             <div class="stage pending" id="stage-submit">
-                <div class="stage-icon">○</div>
-                <div class="stage-label">Submit</div>
-                <div class="stage-subtext" id="subtext-submit">Pending</div>
+                <div class="stage-icon">4</div>
+                <div class="stage-text">
+                    <div class="stage-label">Submit</div>
+                    <div class="stage-subtext" id="subtext-submit">Pending</div>
+                </div>
             </div>
         </div>
+    </div>
     </div>
 
     <!-- Zone 3: Graph Explorer -->
     <div class="card">
         <div class="graph-header">
-            <h2 class="card-title" style="margin: 0;">Knowledge Graph</h2>
+            <h2 class="card-title" style="margin: 0;"><span class="dot"></span>Knowledge Graph</h2>
             <div class="graph-toolbar hidden" id="graph-toolbar">
-                <input type="text" id="search-input" placeholder="Search nodes..." onkeyup="filterNodes()" style="padding: 0.4rem 0.8rem; height: 35px; width: 200px;">
-                <button class="secondary" onclick="fitGraph()" style="height: 35px; padding: 0 1rem;">Fit</button>
-                <button class="secondary" onclick="resetGraph()" style="height: 35px; padding: 0 1rem;">Reset</button>
+                <input type="text" id="search-input" placeholder="Search nodes…" onkeyup="filterNodes()" style="width: 190px;">
+                <button class="secondary" onclick="fitGraph()">Fit</button>
+                <button class="secondary" onclick="resetGraph()">Reset</button>
             </div>
         </div>
-        
-        <div id="graph-stats" class="graph-stats" style="margin-bottom: 1rem;">
-            No graph generated yet.<br>Upload one or multiple files to ingest live into FalkorDB.
+
+        <div id="graph-stats" class="graph-stats">
+            No graph generated yet — upload one or more documents to ingest live into FalkorDB.
         </div>
 
         <div class="graph-zone">
             <div id="graph-container">
                 <div class="empty-state" id="empty-state">
                     <div class="empty-state-icon">◌</div>
-                    <div>No graph generated yet.</div>
+                    <div class="empty-state-title">No graph yet</div>
+                    <div class="empty-state-sub">Run the pipeline above and your knowledge graph will appear here.</div>
                 </div>
             </div>
-            
+
             <div class="details-panel hidden" id="details-panel">
-                <h3 class="card-title" style="margin-bottom: 0;" id="det-panel-type">NODE DETAILS</h3>
+                <h3 class="card-title" style="margin-bottom: 0;" id="det-panel-type">Node Details</h3>
                 <div class="details-title" id="det-title">Select a node</div>
-                <div id="det-props" style="display: flex; flex-direction: column; gap: 1rem;">
-                </div>
+                <div id="det-props" style="display: flex; flex-direction: column; gap: 1rem;"></div>
             </div>
         </div>
     </div>
 
     <!-- Zone 4: Knowledge Retrieval & Q&A -->
-    <div class="card" style="margin-top: 1.5rem;">
-        <h2 class="card-title">🔍 Knowledge Retrieval & Q&A</h2>
-        <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
+    <div class="card">
+        <h2 class="card-title"><span class="dot"></span>Knowledge Retrieval &amp; Q&amp;A</h2>
+        <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.25rem;">
             Query ingested graph facts using hybrid BM25 + cosine vector search with hop-bounded BFS traversal.
         </div>
 
-        <div style="display: flex; gap: 0.75rem; margin-bottom: 1.25rem;">
-            <input type="text" id="query-input" placeholder="Ask a question or search graph facts (e.g. 'What escalation steps are defined?')..." style="flex: 1; padding: 0.6rem 1rem; border-radius: 6px; border: 1px solid var(--border); background: rgba(255,255,255,0.03); color: var(--text-main);" onkeydown="if(event.key==='Enter') runQuery()">
-            <select id="query-region" style="max-width: 160px; padding: 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: rgba(255,255,255,0.03); color: var(--text-main);">
+        <div class="qa-row">
+            <input type="text" id="query-input" placeholder="Ask a question, e.g. “What escalation steps are defined?”" onkeydown="if(event.key==='Enter') runQuery()">
+            <select id="query-region">
                 <option value="">All Regions</option>
                 <option value="GLOBAL">GLOBAL</option>
                 <option value="AU">AU (Australia)</option>
@@ -495,23 +868,20 @@
                 <option value="US">US (United States)</option>
                 <option value="EU">EU (Europe)</option>
             </select>
-            <button id="query-btn" onclick="runQuery()" style="padding: 0.6rem 1.25rem; font-weight: 600;">Search Graph →</button>
+            <button id="query-btn" onclick="runQuery()">Search Graph →</button>
         </div>
 
-        <!-- Query Output -->
         <div id="query-output" class="hidden" style="display: flex; flex-direction: column; gap: 1.25rem;">
-            <!-- AI Answer Card -->
-            <div id="query-answer-card" style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 8px; padding: 1.25rem;">
-                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-                    <span style="font-size: 0.75rem; font-weight: 700; color: #10B981; text-transform: uppercase; letter-spacing: 0.5px;">🤖 Grounded AI Answer</span>
-                    <span id="query-cross-region-badge" class="hidden" style="background: rgba(245, 158, 11, 0.2); color: #F59E0B; font-size: 0.7rem; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 600;">Cross-Region Fallback Active</span>
+            <div id="query-answer-card">
+                <div class="answer-head">
+                    <span class="answer-label">Grounded AI Answer</span>
+                    <span id="query-cross-region-badge" class="cross-region-badge hidden">Cross-Region Fallback</span>
                 </div>
-                <div id="query-answer-text" style="font-size: 0.95rem; line-height: 1.6; color: var(--text-main); white-space: pre-wrap;"></div>
+                <div id="query-answer-text"></div>
             </div>
 
-            <!-- Retrieved Graph Facts List -->
             <div>
-                <div style="font-size: 0.85rem; font-weight: 600; margin-bottom: 0.75rem; color: var(--text-muted);" id="facts-header-title">RETRIEVED GRAPH FACTS (0)</div>
+                <div class="facts-header" id="facts-header-title">Retrieved Graph Facts (0)</div>
                 <div id="query-facts-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
             </div>
         </div>
@@ -531,12 +901,12 @@
         const region = document.getElementById('query-region').value;
         const btn = document.getElementById('query-btn');
         btn.disabled = true;
-        btn.textContent = 'Searching...';
+        btn.textContent = 'Searching…';
 
         const outputBox = document.getElementById('query-output');
         outputBox.classList.remove('hidden');
-        document.getElementById('query-answer-text').textContent = 'Searching Knowledge Searcher and synthesizing answer...';
-        document.getElementById('query-facts-list').innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">Retrieving graph facts...</div>';
+        document.getElementById('query-answer-text').textContent = 'Searching the knowledge graph and synthesizing an answer…';
+        document.getElementById('query-facts-list').innerHTML = '<div style="color: var(--text-tertiary); font-size: 0.85rem;">Retrieving graph facts…</div>';
 
         fetch('/api/query', {
             method: 'POST',
@@ -554,7 +924,7 @@
             }
 
             document.getElementById('query-answer-text').textContent = data.answer || 'No answer generated.';
-            
+
             const badge = document.getElementById('query-cross-region-badge');
             if (data.is_cross_region) {
                 badge.classList.remove('hidden');
@@ -565,28 +935,27 @@
             const factsList = document.getElementById('query-facts-list');
             factsList.innerHTML = '';
             const results = data.results || [];
-            document.getElementById('facts-header-title').textContent = `RETRIEVED GRAPH FACTS (${results.length})`;
+            document.getElementById('facts-header-title').textContent = `Retrieved Graph Facts (${results.length})`;
 
             if (results.length === 0) {
-                factsList.innerHTML = '<div style="font-size: 0.85rem; color: var(--text-muted);">No matching graph facts returned.</div>';
+                factsList.innerHTML = '<div style="font-size: 0.85rem; color: var(--text-tertiary);">No matching graph facts returned.</div>';
                 return;
             }
 
-            results.forEach(r => {
+            results.forEach((r, idx) => {
                 const card = document.createElement('div');
-                card.style.cssText = 'background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0.9rem; font-size: 0.85rem; transition: background 0.2s;';
-                card.onmouseover = () => card.style.background = 'rgba(255,255,255,0.05)';
-                card.onmouseout = () => card.style.background = 'rgba(255,255,255,0.02)';
-                
+                card.className = 'fact-card';
+                card.style.transitionDelay = `0ms, ${idx * 45}ms, ${idx * 45}ms`;
+
                 card.innerHTML = `
-                    <div style="display: flex; justify-content: space-between; margin-bottom: 0.4rem;">
-                        <span style="font-weight: 600; color: var(--accent);">RRF Score: ${r.relevance_score.toFixed(4)}</span>
+                    <div class="fact-head">
+                        <span class="fact-score">RRF ${r.relevance_score.toFixed(4)}</span>
                         <div>
-                            <span style="background: rgba(99, 102, 241, 0.2); color: #818CF8; font-size: 0.7rem; padding: 0.15rem 0.4rem; border-radius: 4px; margin-right: 0.4rem;">${r.region || 'GLOBAL'}</span>
-                            <span style="color: var(--text-muted); font-size: 0.75rem;">📄 ${r.source_document_id}</span>
+                            <span class="fact-region">${r.region || 'GLOBAL'}</span>
+                            <span class="fact-source">${r.source_document_id}</span>
                         </div>
                     </div>
-                    <div style="color: var(--text-main); line-height: 1.4;">${r.text}</div>
+                    <div class="fact-text">${r.text}</div>
                 `;
                 factsList.appendChild(card);
             });
@@ -600,13 +969,12 @@
     }
 
     const DEFAULT_TEXTS = {
-        parse: "Parsing document layout...",
-        segment: "Segmenting document...",
-        blurbs: "Generating blurbs...",
-        submit: "Extracting & writing to FalkorDB..."
+        parse: "Parsing document layout…",
+        segment: "Segmenting document…",
+        blurbs: "Generating blurbs…",
+        submit: "Extracting & writing to FalkorDB…"
     };
 
-    // 1. Load sample documents dropdown on start
     fetch('/api/sample_docs')
         .then(r => r.json())
         .then(data => {
@@ -614,7 +982,7 @@
             data.forEach(f => {
                 const opt = document.createElement('option');
                 opt.value = f.path;
-                opt.textContent = `${f.type.toUpperCase()} - ${f.name}`;
+                opt.textContent = `${f.type.toUpperCase()} — ${f.name}`;
                 select.appendChild(opt);
             });
             select.addEventListener('change', e => {
@@ -625,13 +993,15 @@
             });
         });
 
-    // 2. Drag & Drop Setup
+    loadGraph();
+
     const dropZone = document.getElementById('drop-zone');
-    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--accent)'; });
-    dropZone.addEventListener('dragleave', (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--border)'; });
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--accent-border)'; dropZone.style.background = 'var(--surface-2)'; });
+    dropZone.addEventListener('dragleave', (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--border-strong)'; dropZone.style.background = 'var(--surface-1)'; });
     dropZone.addEventListener('drop', (e) => {
         e.preventDefault();
-        dropZone.style.borderColor = 'var(--border)';
+        dropZone.style.borderColor = 'var(--border-strong)';
+        dropZone.style.background = 'var(--surface-1)';
         if (e.dataTransfer.files.length > 0) {
             handleFileUpload(e.dataTransfer.files);
         }
@@ -645,16 +1015,15 @@
 
         const btn = document.getElementById('run-btn');
         btn.disabled = true;
-        btn.textContent = 'Uploading...';
+        btn.textContent = 'Uploading…';
 
         const fileNames = files.map(f => f.name).join(', ');
         document.getElementById('filepath').value = files.length > 1 ? `[Batch Upload ${files.length} Files] ${fileNames}` : `[Uploaded] ${files[0].name}`;
-        
-        // Reset UI graph & pipeline
+
         document.getElementById('graph-toolbar').classList.add('hidden');
         document.getElementById('details-panel').classList.add('hidden');
         document.getElementById('empty-state').classList.remove('hidden');
-        document.getElementById('graph-stats').innerHTML = `Uploading ${files.length} document(s) & initializing batch pipeline...`;
+        document.getElementById('graph-stats').innerHTML = `Uploading ${files.length} document(s) &amp; initializing batch pipeline…`;
 
         if (network) {
             network.destroy();
@@ -688,31 +1057,41 @@
     }
 
     function resetPipeline() {
-        ['parse', 'segment', 'blurbs', 'submit'].forEach(id => {
+        ['parse', 'segment', 'blurbs', 'submit'].forEach((id, i) => {
             const el = document.getElementById('stage-' + id);
             el.className = 'stage pending';
-            el.querySelector('.stage-icon').textContent = '○';
+            el.querySelector('.stage-icon').textContent = i + 1;
             document.getElementById('subtext-' + id).textContent = 'Pending';
         });
-        document.getElementById('pipeline-card').style.opacity = '1';
+        ['line-1', 'line-2', 'line-3'].forEach(id => document.getElementById(id).classList.remove('filled'));
+        document.getElementById('pipeline-card').classList.add('active');
     }
+
+    const STAGE_ORDER = ['parse', 'segment', 'blurbs', 'submit'];
 
     function setStageState(stage, status, msg) {
         const el = document.getElementById('stage-' + stage);
         if (!el) return;
-        
+
         el.className = `stage ${status}`;
-        
+
         const subtextEl = document.getElementById('subtext-' + stage);
-        
+        const iconEl = el.querySelector('.stage-icon');
+        const stageIdx = STAGE_ORDER.indexOf(stage);
+
         if (status === 'running') {
-            el.querySelector('.stage-icon').textContent = '◉';
             subtextEl.textContent = msg || DEFAULT_TEXTS[stage];
         } else if (status === 'complete') {
-            el.querySelector('.stage-icon').textContent = '✓';
+            iconEl.textContent = '✓';
             subtextEl.textContent = msg || 'Complete';
+            if (stageIdx > 0) {
+                document.getElementById('line-' + stageIdx).classList.add('filled');
+            }
+            if (stageIdx < STAGE_ORDER.length - 1) {
+                document.getElementById('line-' + (stageIdx + 1)).classList.add('filled');
+            }
         } else if (status === 'error') {
-            el.querySelector('.stage-icon').textContent = '!';
+            iconEl.textContent = '!';
             subtextEl.textContent = msg || 'Failed';
         }
     }
@@ -734,19 +1113,18 @@
 
         const btn = document.getElementById('run-btn');
         btn.disabled = true;
-        btn.textContent = 'Running...';
-        
-        // Hide old graph tools
+        btn.textContent = 'Running…';
+
         document.getElementById('graph-toolbar').classList.add('hidden');
         document.getElementById('details-panel').classList.add('hidden');
         document.getElementById('empty-state').classList.remove('hidden');
-        document.getElementById('graph-stats').innerHTML = 'Pipeline running...';
-        
+        document.getElementById('graph-stats').innerHTML = 'Pipeline running…';
+
         if (network) {
             network.destroy();
             network = null;
         }
-        
+
         resetPipeline();
 
         fetch('/api/run', {
@@ -773,15 +1151,15 @@
 
     function startSSE(runId, btn) {
         const source = new EventSource(`/api/stream/${runId}`);
-        
+
         source.onmessage = function(e) {
             const data = JSON.parse(e.data);
-            
+
             if (data.stage === 'done') {
                 source.close();
                 btn.disabled = false;
                 btn.textContent = 'Run Pipeline →';
-                document.getElementById('graph-stats').innerHTML = 'Pipeline completed. Loading graph...';
+                document.getElementById('graph-stats').innerHTML = 'Pipeline completed. Loading graph…';
                 loadGraph(runId);
             } else if (data.status === 'error') {
                 setStageState(data.stage, 'error', data.message);
@@ -804,21 +1182,21 @@
                     document.getElementById('empty-state').classList.remove('hidden');
                     document.getElementById('graph-toolbar').classList.add('hidden');
                     document.getElementById('details-panel').classList.add('hidden');
-                    document.getElementById('graph-stats').innerHTML = `Ingestion complete! Knowledge graph persisted in FalkorDB.<br>Use Zone 4 below to query extracted facts and entities.`;
+                    document.getElementById('graph-stats').innerHTML = `Ingestion complete — knowledge graph persisted in FalkorDB.<br>Use Zone 4 below to query extracted facts and entities.`;
                     return;
                 }
 
                 document.getElementById('empty-state').classList.add('hidden');
                 document.getElementById('graph-toolbar').classList.remove('hidden');
                 document.getElementById('details-panel').classList.remove('hidden');
-                
+
                 originalData = data;
                 allNodes = new vis.DataSet(data.nodes);
                 const allEdges = new vis.DataSet(data.edges);
-                
+
                 const filepathVal = document.getElementById('filepath').value || 'document';
                 const filename = filepathVal.split('/').pop() || 'document';
-                document.getElementById('graph-stats').innerHTML = `Generated from: <span style="font-family: var(--font-mono);">${filename}</span><br>${data.nodes.length} nodes · ${data.edges.length} relationships`;
+                document.getElementById('graph-stats').innerHTML = `Generated from: <span style="font-family: var(--font-mono); color: var(--text-primary);">${filename}</span><br>${data.nodes.length} nodes · ${data.edges.length} relationships`;
 
                 const container = document.getElementById('graph-container');
                 const graphData = {
@@ -826,31 +1204,33 @@
                     edges: allEdges
                 };
                 const options = {
-                    nodes: { font: { face: 'Inter' } },
-                    edges: { 
-                        smooth: { type: 'continuous' } 
+                    nodes: {
+                        font: { face: 'Inter', color: '#17171a' },
+                        borderWidth: 1,
+                        shadow: { enabled: true, color: 'rgba(20,20,22,0.15)', size: 8, x: 0, y: 3 }
+                    },
+                    edges: {
+                        smooth: { type: 'continuous' },
+                        color: { color: 'rgba(20,20,22,0.14)', highlight: '#4f46e5', hover: '#4338ca' },
+                        width: 1.5
                     },
                     physics: {
-                        barnesHut: { gravitationalConstant: -2000, centralGravity: 0.3, springLength: 150 }
+                        barnesHut: { gravitationalConstant: -2000, centralGravity: 0.3, springLength: 150, damping: 0.15 }
                     },
                     interaction: { hover: true, tooltipDelay: 200 }
                 };
-                
+
                 network = new vis.Network(container, graphData, options);
-                
+
                 network.on("click", function (params) {
                     if (params.nodes.length > 0) {
                         const nodeId = params.nodes[0];
                         const node = data.nodes.find(n => n.id === nodeId);
-                        
-                        // Count connections
                         const edgeCount = data.edges.filter(e => e.from === nodeId || e.to === nodeId).length;
                         showNodeDetails(node, edgeCount);
                     } else if (params.edges.length > 0) {
                         const edgeId = params.edges[0];
-                        const edge = allEdges.get(edgeId); // vis.DataSet allows .get()
-                        
-                        // Fallback if not found in dataset directly (sometimes vis returns internal id)
+                        const edge = allEdges.get(edgeId);
                         const rawEdge = data.edges.find(e => e.id === edgeId) || data.edges.find(e => e.from === edge.from && e.to === edge.to);
                         if (rawEdge) showEdgeDetails(rawEdge, data.nodes);
                     }
@@ -859,82 +1239,77 @@
     }
 
     function showNodeDetails(node, edgeCount) {
-        document.getElementById('det-panel-type').textContent = 'NODE DETAILS';
-        
+        document.getElementById('det-panel-type').textContent = 'Node Details';
+
         const props = node.properties || {};
-        
-        // Render subtitle like "ENTITY · UK"
+
         const typeStr = props.type ? props.type.toUpperCase() : '';
         const regionStr = props.region ? props.region.toUpperCase() : '';
         const subtitle = [typeStr, regionStr].filter(Boolean).join(' · ');
-        
+
         document.getElementById('det-title').innerHTML = `
             <div>${node.label}</div>
-            ${subtitle ? `<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.25rem;">${subtitle}</div>` : ''}
+            ${subtitle ? `<div style="font-size: 0.75rem; color: var(--text-tertiary); margin-top: 0.25rem;">${subtitle}</div>` : ''}
         `;
-        
+
         let html = ``;
-        
-        // 1. Prominent Blurb section
+
         if (props.blurb) {
             html += `
             <div class="blurb-box">
-                <div class="blurb-title">ABOUT THIS ENTITY</div>
+                <div class="blurb-title">About this entity</div>
                 <div class="blurb-content">${props.blurb}</div>
             </div>`;
         }
-        
-        // 2. Source
-        if (props.source) html += propRow('SOURCE', props.source);
-        
-        // 3. Inline Page and Lifecycle
+
+        if (props.source) html += propRow('Source', props.source);
+
         let inlineHtml = [];
-        if (props.page && props.page !== "None") inlineHtml.push(`PAGE ${props.page}`);
-        if (props.lifecycle_stage) inlineHtml.push(`LIFECYCLE ${props.lifecycle_stage}`);
-        
+        if (props.page && props.page !== "None") inlineHtml.push(`Page ${props.page}`);
+        if (props.lifecycle_stage) inlineHtml.push(`Lifecycle ${props.lifecycle_stage}`);
+
         if (inlineHtml.length > 0) {
             html += `
-            <div class="prop-row" style="margin-top: 0.5rem;">
-                <span class="prop-label" style="display: flex; gap: 0.75rem;">
+            <div class="prop-row">
+                <span class="prop-label" style="display: flex; gap: 0.75rem; text-transform: none;">
                     ${inlineHtml.map(t => `<span>${t}</span>`).join(' <span style="opacity:0.3">•</span> ')}
                 </span>
             </div>`;
         }
-        
-        // 4. Connections
+
         html += `
-        <div class="prop-row" style="margin-top: 0.5rem;">
-            <span class="prop-label">${edgeCount} CONNECTIONS</span>
+        <div class="prop-row">
+            <span class="prop-label">${edgeCount} Connections</span>
         </div>`;
 
         document.getElementById('det-props').innerHTML = html;
     }
-    
+
     function showEdgeDetails(edge, nodesList) {
-        document.getElementById('det-panel-type').textContent = 'EDGE DETAILS';
+        document.getElementById('det-panel-type').textContent = 'Edge Details';
         document.getElementById('det-title').textContent = edge.label || edge.title || 'RELATES_TO';
-        
+
         const fromNode = nodesList.find(n => n.id === edge.from);
         const toNode = nodesList.find(n => n.id === edge.to);
-        
+
         let html = ``;
-        html += propRow('FROM', fromNode ? fromNode.label : edge.from);
-        html += propRow('TO', toNode ? toNode.label : edge.to);
-        
+        html += propRow('From', fromNode ? fromNode.label : edge.from);
+        html += propRow('To', toNode ? toNode.label : edge.to);
+
         const props = edge.properties || {};
         if (props.fact) {
             html += `
-            <div class="blurb-box" style="margin-top: 0.5rem;">
-                <div class="blurb-title">EXTRACTED FACT</div>
+            <div class="blurb-box">
+                <div class="blurb-title">Extracted fact</div>
                 <div class="blurb-content">${props.fact}</div>
             </div>`;
         }
-        if (props.source) html += propRow('SOURCE', props.source);
-        if (props.page) html += propRow('PAGE', props.page);
-        
+        if (props.source) html += propRow('Source', props.source);
+        if (props.page) html += propRow('Page', props.page);
+
         document.getElementById('det-props').innerHTML = html;
     }
-    
+
     function propRow(label, value) {
         return `
         <div class="prop-row">
@@ -946,22 +1321,22 @@
     function fitGraph() {
         if (network) network.fit({animation: {duration: 500}});
     }
-    
+
     function resetGraph() {
         document.getElementById('search-input').value = "";
         filterNodes();
         fitGraph();
     }
-    
+
     function filterNodes() {
         if (!network || !allNodes || !originalData) return;
         const q = document.getElementById('search-input').value.toLowerCase();
-        
+
         const updates = originalData.nodes.map(n => {
             if (!q || n.label.toLowerCase().includes(q)) {
-                return { id: n.id, color: n.color, font: {color: "#fff"} }; // restore
+                return { id: n.id, color: n.color, font: {color: "#17171a"} };
             } else {
-                return { id: n.id, color: {background: "rgba(100,100,100,0.1)", border: "rgba(100,100,100,0.2)"}, font: {color: "#555"} }; // dim
+                return { id: n.id, color: {background: "rgba(140,140,140,0.12)", border: "rgba(140,140,140,0.25)"}, font: {color: "#b5b5bb"} };
             }
         });
         allNodes.update(updates);
