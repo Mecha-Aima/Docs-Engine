@@ -113,7 +113,8 @@ class Settings(BaseSettings):
     semaphore_limit: int = Field(default=5, validation_alias="SEMAPHORE_LIMIT")
     skip_extraction_min_chars: int = Field(default=50, validation_alias="SKIP_EXTRACTION_MIN_CHARS")
     skip_extraction_min_words: int = Field(default=5, validation_alias="SKIP_EXTRACTION_MIN_WORDS")
-    fallback_llm_model: str = "meta/llama-3.3-70b-instruct"
+    fallback_api_key: str = Field(default="", validation_alias="FALLBACK_API_KEY")
+    fallback_llm_model: str = "nvidia/nemotron-mini-4b-instruct"
 
     graph_backend: Literal["falkordb", "neo4j"] = "falkordb"
     falkordb_host: str = "localhost"
@@ -163,7 +164,29 @@ def get_settings() -> Any:
     return settings
 
 
-@lru_cache(maxsize=1)
+from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
+
+
+class CustomOpenAIEmbedder(OpenAIEmbedder):
+    """Embedder wrapper ensuring float encoding format for open-weights / free API compatibility."""
+
+    async def create(self, input_data: Any) -> list[float]:
+        result = await self.client.embeddings.create(
+            input=input_data,
+            model=self.config.embedding_model,
+            encoding_format="float",
+        )
+        return result.data[0].embedding[: self.config.embedding_dim]
+
+    async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
+        result = await self.client.embeddings.create(
+            input=input_data_list,
+            model=self.config.embedding_model,
+            encoding_format="float",
+        )
+        return [embedding.embedding[: self.config.embedding_dim] for embedding in result.data]
+
+
 def get_graphiti_client() -> Any:
     """
     Return the singleton Graphiti client connected to the configured backend.
@@ -171,8 +194,42 @@ def get_graphiti_client() -> Any:
     Called by: ingestion/pipeline.py, mcp/server.py, retrieval/search.py
     """
     from graphiti_core import Graphiti
+    from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
+    from graphiti_core.llm_client.config import LLMConfig
+    from graphiti_core.llm_client.openai_client import OpenAIClient
 
     settings = get_settings()
+
+    fallback_key = os.environ.get("FALLBACK_API_KEY") or getattr(settings, "fallback_api_key", "")
+    use_nvidia = (
+        settings.llm_provider == "nvidia_nim"
+        or settings.llm_api_key.startswith("nvapi-")
+    )
+    if not use_nvidia and not settings.llm_api_key and fallback_key.startswith("nvapi-"):
+        use_nvidia = True
+
+    if use_nvidia:
+        llm_key = settings.llm_api_key if settings.llm_api_key.startswith("nvapi-") else fallback_key
+        base_url = os.environ.get("LLM_BASE_URL") or "https://integrate.api.nvidia.com/v1"
+        llm_model = os.environ.get("LLM_MODEL") or "meta/llama-3.1-8b-instruct"
+        embedding_model = "nvidia/nemotron-3-embed-1b"
+    else:
+        llm_key = settings.llm_api_key
+        base_url = os.environ.get("LLM_BASE_URL") or "https://openrouter.ai/api/v1"
+        llm_model = settings.llm_model
+        embedding_model = settings.embedding_model
+
+    llm_config = LLMConfig(api_key=llm_key, model=llm_model, base_url=base_url)
+    embedder_config = OpenAIEmbedderConfig(
+        api_key=settings.embedding_api_key or llm_key,
+        embedding_model=embedding_model,
+    )
+
+    llm_client = OpenAIClient(llm_config)
+    embedder = CustomOpenAIEmbedder(embedder_config)
+    embedder.client.base_url = base_url
+    cross_encoder = OpenAIRerankerClient(llm_config)
+
     if settings.graph_backend == "falkordb":
         from graphiti_core.driver.falkordb_driver import FalkorDriver
 
@@ -181,12 +238,15 @@ def get_graphiti_client() -> Any:
             port=settings.falkordb_port,
             database=settings.falkordb_database,
         )
-        return Graphiti(graph_driver=driver)
+        return Graphiti(graph_driver=driver, llm_client=llm_client, embedder=embedder, cross_encoder=cross_encoder)
 
     return Graphiti(
         uri=settings.neo4j_uri,
         user=settings.neo4j_user,
         password=settings.neo4j_password,
+        llm_client=llm_client,
+        embedder=embedder,
+        cross_encoder=cross_encoder,
     )
 
 
@@ -206,18 +266,38 @@ def get_llm_client() -> Any:
 
     from openai import AsyncOpenAI
 
-    base_urls = {
-        "openrouter": "https://openrouter.ai/api/v1",
-        "deepseek": "https://api.deepseek.com",
-    }
+    fallback_key = os.environ.get("FALLBACK_API_KEY") or getattr(settings, "fallback_api_key", "")
+    use_nvidia = (
+        settings.llm_provider == "nvidia_nim"
+        or settings.llm_api_key.startswith("nvapi-")
+    )
+    if not use_nvidia and not settings.llm_api_key and fallback_key.startswith("nvapi-"):
+        use_nvidia = True
+
+    llm_key = settings.llm_api_key if (not use_nvidia or settings.llm_api_key.startswith("nvapi-")) else fallback_key
+    base_url = os.environ.get("LLM_BASE_URL") or (
+        "https://integrate.api.nvidia.com/v1" if use_nvidia else "https://openrouter.ai/api/v1"
+    )
+
     return AsyncOpenAI(
-        api_key=settings.llm_api_key or "missing-api-key",
-        base_url=base_urls.get(settings.llm_provider),
+        api_key=llm_key or "missing-api-key",
+        base_url=base_url,
     )
 
 
 @lru_cache(maxsize=1)
 def get_fallback_llm_client() -> Any:
-    """Return the fallback LLM client (e.g. OpenAI client for NVIDIA NIM or OpenRouter)."""
-    return get_llm_client()
+    """Return the fallback LLM client targeting OpenRouter."""
+    settings = get_settings()
+    fallback_key = (
+        os.environ.get("OPENROUTER_API_KEY")
+        or os.environ.get("FALLBACK_API_KEY")
+        or getattr(settings, "fallback_api_key", "")
+    )
+    
+    from openai import AsyncOpenAI
+    return AsyncOpenAI(
+        api_key=fallback_key or "missing-api-key",
+        base_url="https://openrouter.ai/api/v1",
+    )
 

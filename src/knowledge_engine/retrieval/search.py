@@ -52,7 +52,7 @@ from graphiti_core.search.search_config import (
     SearchConfig,
 )
 
-from knowledge_engine.config import get_settings
+from knowledge_engine import config
 from knowledge_engine.retrieval.fusion import Signal, SignalWeights, weighted_rrf
 from knowledge_engine.retrieval.traversal import apply_hop_limit
 from knowledge_engine.retrieval.tuning import load_weights
@@ -158,7 +158,7 @@ class KnowledgeSearcher:
         self.hop_limit = hop_limit
         self._weights = weights if weights is not None else load_weights()
         self._alias_cache = self._load_alias_map()
-        self._settings_cache = get_settings()
+        self._settings_cache = config.get_settings()
         self._lexical_config = apply_hop_limit(_LEXICAL_BASE, hop_limit=self.hop_limit)
         self._semantic_config = apply_hop_limit(_SEMANTIC_BASE, hop_limit=self.hop_limit)
 
@@ -264,7 +264,7 @@ class KnowledgeSearcher:
         automatically retries across all known regions and sets
         is_cross_region=True on every result.
         """
-        settings = self._settings_cache
+        settings = config.get_settings()
         known_regions: list[str] = list(settings.known_regions)
         target_group_ids: list[str] = [region] if region else known_regions
 

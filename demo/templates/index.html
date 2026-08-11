@@ -391,18 +391,30 @@
     <!-- Zone 1: Ingestion -->
     <div class="card">
         <h2 class="card-title">Document Source</h2>
-        <div class="form-row">
-            <div class="input-group">
-                <input type="text" id="filepath" placeholder="/path/to/document.pdf or select fixture...">
-            </div>
-            <button id="run-btn" onclick="runPipeline()">Run Pipeline →</button>
-        </div>
         
-        <div class="demo-options">
-            <label>Demo Options</label>
-            <select id="fixture-select" style="max-width: 300px;">
-                <option value="">-- Select Fixture --</option>
-            </select>
+        <div style="display: flex; flex-direction: column; gap: 1rem;">
+            <!-- File Upload Drop Zone -->
+            <div id="drop-zone" style="border: 2px dashed var(--border); border-radius: 8px; padding: 1.5rem; text-align: center; background: rgba(255,255,255,0.02); cursor: pointer; transition: all 0.2s;" onclick="document.getElementById('file-upload-input').click()">
+                <div style="font-size: 1.2rem; font-weight: 500; margin-bottom: 0.25rem;">📁 Upload Document(s) (.md, .pdf, .docx, .txt)</div>
+                <div style="font-size: 0.85rem; color: var(--text-muted);">Click or drag & drop one or multiple files here to run batch live ingestion</div>
+                <input type="file" id="file-upload-input" style="display: none;" accept=".md,.pdf,.docx,.txt" multiple onchange="handleFileUpload(this.files)">
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 1rem; margin: 0.25rem 0;">
+                <div style="flex: 1; border-bottom: 1px solid var(--border);"></div>
+                <span style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase;">or choose local file path</span>
+                <div style="flex: 1; border-bottom: 1px solid var(--border);"></div>
+            </div>
+
+            <div class="form-row">
+                <div class="input-group">
+                    <input type="text" id="filepath" placeholder="Enter relative file path (e.g. tests/test_docs/_index.md)...">
+                </div>
+                <select id="sample-select" style="max-width: 250px;">
+                    <option value="">-- Sample Documents --</option>
+                </select>
+                <button id="run-btn" onclick="runPipeline()">Run Pipeline →</button>
+            </div>
         </div>
     </div>
 
@@ -446,7 +458,7 @@
         </div>
         
         <div id="graph-stats" class="graph-stats" style="margin-bottom: 1rem;">
-            No graph generated yet.<br>Run the ingestion pipeline to visualize the resulting entities and relationships.
+            No graph generated yet.<br>Upload one or multiple files to ingest live into FalkorDB.
         </div>
 
         <div class="graph-zone">
@@ -465,38 +477,215 @@
             </div>
         </div>
     </div>
+
+    <!-- Zone 4: Knowledge Retrieval & Q&A -->
+    <div class="card" style="margin-top: 1.5rem;">
+        <h2 class="card-title">🔍 Knowledge Retrieval & Q&A</h2>
+        <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
+            Query ingested graph facts using hybrid BM25 + cosine vector search with hop-bounded BFS traversal.
+        </div>
+
+        <div style="display: flex; gap: 0.75rem; margin-bottom: 1.25rem;">
+            <input type="text" id="query-input" placeholder="Ask a question or search graph facts (e.g. 'What escalation steps are defined?')..." style="flex: 1; padding: 0.6rem 1rem; border-radius: 6px; border: 1px solid var(--border); background: rgba(255,255,255,0.03); color: var(--text-main);" onkeydown="if(event.key==='Enter') runQuery()">
+            <select id="query-region" style="max-width: 160px; padding: 0.6rem; border-radius: 6px; border: 1px solid var(--border); background: rgba(255,255,255,0.03); color: var(--text-main);">
+                <option value="">All Regions</option>
+                <option value="GLOBAL">GLOBAL</option>
+                <option value="AU">AU (Australia)</option>
+                <option value="MY">MY (Malaysia)</option>
+                <option value="US">US (United States)</option>
+                <option value="EU">EU (Europe)</option>
+            </select>
+            <button id="query-btn" onclick="runQuery()" style="padding: 0.6rem 1.25rem; font-weight: 600;">Search Graph →</button>
+        </div>
+
+        <!-- Query Output -->
+        <div id="query-output" class="hidden" style="display: flex; flex-direction: column; gap: 1.25rem;">
+            <!-- AI Answer Card -->
+            <div id="query-answer-card" style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 8px; padding: 1.25rem;">
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
+                    <span style="font-size: 0.75rem; font-weight: 700; color: #10B981; text-transform: uppercase; letter-spacing: 0.5px;">🤖 Grounded AI Answer</span>
+                    <span id="query-cross-region-badge" class="hidden" style="background: rgba(245, 158, 11, 0.2); color: #F59E0B; font-size: 0.7rem; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 600;">Cross-Region Fallback Active</span>
+                </div>
+                <div id="query-answer-text" style="font-size: 0.95rem; line-height: 1.6; color: var(--text-main); white-space: pre-wrap;"></div>
+            </div>
+
+            <!-- Retrieved Graph Facts List -->
+            <div>
+                <div style="font-size: 0.85rem; font-weight: 600; margin-bottom: 0.75rem; color: var(--text-muted);" id="facts-header-title">RETRIEVED GRAPH FACTS (0)</div>
+                <div id="query-facts-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script>
     let network = null;
     let allNodes = null;
     let originalData = null;
-    let currentFixturePath = "";
+    let lastUploadedPaths = null;
 
-    const DEFAULT_TEXTS = {
-        parse: "Parsing document...",
-        segment: "Segmenting document...",
-        blurbs: "Generating blurbs...",
-        submit: "Submitting to knowledge graph..."
-    };
+    function runQuery() {
+        const q = document.getElementById('query-input').value.trim();
+        if (!q) return;
 
-    // 1. Load fixtures dropdown on start
-    fetch('/api/fixtures')
+        const region = document.getElementById('query-region').value;
+        const btn = document.getElementById('query-btn');
+        btn.disabled = true;
+        btn.textContent = 'Searching...';
+
+        const outputBox = document.getElementById('query-output');
+        outputBox.classList.remove('hidden');
+        document.getElementById('query-answer-text').textContent = 'Searching Knowledge Searcher and synthesizing answer...';
+        document.getElementById('query-facts-list').innerHTML = '<div style="color: var(--text-muted); font-size: 0.85rem;">Retrieving graph facts...</div>';
+
+        fetch('/api/query', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ query: q, region: region })
+        })
         .then(r => r.json())
         .then(data => {
-            const select = document.getElementById('fixture-select');
+            btn.disabled = false;
+            btn.textContent = 'Search Graph →';
+
+            if (data.error) {
+                document.getElementById('query-answer-text').textContent = `Error: ${data.error}`;
+                return;
+            }
+
+            document.getElementById('query-answer-text').textContent = data.answer || 'No answer generated.';
+            
+            const badge = document.getElementById('query-cross-region-badge');
+            if (data.is_cross_region) {
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+
+            const factsList = document.getElementById('query-facts-list');
+            factsList.innerHTML = '';
+            const results = data.results || [];
+            document.getElementById('facts-header-title').textContent = `RETRIEVED GRAPH FACTS (${results.length})`;
+
+            if (results.length === 0) {
+                factsList.innerHTML = '<div style="font-size: 0.85rem; color: var(--text-muted);">No matching graph facts returned.</div>';
+                return;
+            }
+
+            results.forEach(r => {
+                const card = document.createElement('div');
+                card.style.cssText = 'background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 6px; padding: 0.9rem; font-size: 0.85rem; transition: background 0.2s;';
+                card.onmouseover = () => card.style.background = 'rgba(255,255,255,0.05)';
+                card.onmouseout = () => card.style.background = 'rgba(255,255,255,0.02)';
+                
+                card.innerHTML = `
+                    <div style="display: flex; justify-content: space-between; margin-bottom: 0.4rem;">
+                        <span style="font-weight: 600; color: var(--accent);">RRF Score: ${r.relevance_score.toFixed(4)}</span>
+                        <div>
+                            <span style="background: rgba(99, 102, 241, 0.2); color: #818CF8; font-size: 0.7rem; padding: 0.15rem 0.4rem; border-radius: 4px; margin-right: 0.4rem;">${r.region || 'GLOBAL'}</span>
+                            <span style="color: var(--text-muted); font-size: 0.75rem;">📄 ${r.source_document_id}</span>
+                        </div>
+                    </div>
+                    <div style="color: var(--text-main); line-height: 1.4;">${r.text}</div>
+                `;
+                factsList.appendChild(card);
+            });
+        })
+        .catch(err => {
+            console.error(err);
+            btn.disabled = false;
+            btn.textContent = 'Search Graph →';
+            document.getElementById('query-answer-text').textContent = `Request failed: ${err.message}`;
+        });
+    }
+
+    const DEFAULT_TEXTS = {
+        parse: "Parsing document layout...",
+        segment: "Segmenting document...",
+        blurbs: "Generating blurbs...",
+        submit: "Extracting & writing to FalkorDB..."
+    };
+
+    // 1. Load sample documents dropdown on start
+    fetch('/api/sample_docs')
+        .then(r => r.json())
+        .then(data => {
+            const select = document.getElementById('sample-select');
             data.forEach(f => {
                 const opt = document.createElement('option');
                 opt.value = f.path;
-                opt.textContent = `${f.region} [${f.stage}] - ${f.id}`;
+                opt.textContent = `${f.type.toUpperCase()} - ${f.name}`;
                 select.appendChild(opt);
             });
             select.addEventListener('change', e => {
                 if (e.target.value) {
                     document.getElementById('filepath').value = e.target.value;
+                    lastUploadedPaths = null;
                 }
             });
         });
+
+    // 2. Drag & Drop Setup
+    const dropZone = document.getElementById('drop-zone');
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--accent)'; });
+    dropZone.addEventListener('dragleave', (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--border)'; });
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.style.borderColor = 'var(--border)';
+        if (e.dataTransfer.files.length > 0) {
+            handleFileUpload(e.dataTransfer.files);
+        }
+    });
+
+    function handleFileUpload(fileList) {
+        if (!fileList || fileList.length === 0) return;
+        const files = Array.from(fileList);
+        const formData = new FormData();
+        files.forEach(f => formData.append('file', f));
+
+        const btn = document.getElementById('run-btn');
+        btn.disabled = true;
+        btn.textContent = 'Uploading...';
+
+        const fileNames = files.map(f => f.name).join(', ');
+        document.getElementById('filepath').value = files.length > 1 ? `[Batch Upload ${files.length} Files] ${fileNames}` : `[Uploaded] ${files[0].name}`;
+        
+        // Reset UI graph & pipeline
+        document.getElementById('graph-toolbar').classList.add('hidden');
+        document.getElementById('details-panel').classList.add('hidden');
+        document.getElementById('empty-state').classList.remove('hidden');
+        document.getElementById('graph-stats').innerHTML = `Uploading ${files.length} document(s) & initializing batch pipeline...`;
+
+        if (network) {
+            network.destroy();
+            network = null;
+        }
+
+        resetPipeline();
+
+        fetch('/api/upload', {
+            method: 'POST',
+            body: formData
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) {
+                alert(data.error);
+                btn.disabled = false;
+                btn.textContent = 'Run Pipeline →';
+                return;
+            }
+            if (data.paths) {
+                lastUploadedPaths = data.paths;
+            }
+            startSSE(data.run_id, btn);
+        })
+        .catch(err => {
+            console.error(err);
+            btn.disabled = false;
+            btn.textContent = 'Run Pipeline →';
+        });
+    }
 
     function resetPipeline() {
         ['parse', 'segment', 'blurbs', 'submit'].forEach(id => {
@@ -529,10 +718,19 @@
     }
 
     function runPipeline() {
-        const path = document.getElementById('filepath').value;
-        if (!path) return;
-        
-        currentFixturePath = path;
+        const inputVal = document.getElementById('filepath').value.trim();
+        if (!inputVal) return;
+
+        let payload = {};
+        if (inputVal.startsWith('[Uploaded]') || inputVal.startsWith('[Batch Upload')) {
+            if (lastUploadedPaths && lastUploadedPaths.length > 0) {
+                payload = { paths: lastUploadedPaths };
+            } else {
+                payload = { path: inputVal };
+            }
+        } else {
+            payload = { path: inputVal };
+        }
 
         const btn = document.getElementById('run-btn');
         btn.disabled = true;
@@ -554,7 +752,7 @@
         fetch('/api/run', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({path: path})
+            body: JSON.stringify(payload)
         })
         .then(r => r.json())
         .then(data => {
@@ -602,20 +800,24 @@
         fetch(url)
             .then(r => r.json())
             .then(data => {
+                if (!data || !data.nodes || data.nodes.length === 0) {
+                    document.getElementById('empty-state').classList.remove('hidden');
+                    document.getElementById('graph-toolbar').classList.add('hidden');
+                    document.getElementById('details-panel').classList.add('hidden');
+                    document.getElementById('graph-stats').innerHTML = `Ingestion complete! Knowledge graph persisted in FalkorDB.<br>Use Zone 4 below to query extracted facts and entities.`;
+                    return;
+                }
+
                 document.getElementById('empty-state').classList.add('hidden');
                 document.getElementById('graph-toolbar').classList.remove('hidden');
                 document.getElementById('details-panel').classList.remove('hidden');
-                
-                // Since api/graph returns everything, we filter to just the relevant fixture if possible
-                // For simplicity in the demo, we assume the backend returned the active graph.
-                // Since the backend loads all fixtures, let's just render the nodes for now.
-                // In a perfect world we'd filter `data.nodes` by `currentFixturePath`.
                 
                 originalData = data;
                 allNodes = new vis.DataSet(data.nodes);
                 const allEdges = new vis.DataSet(data.edges);
                 
-                const filename = currentFixturePath.split('/').pop() || 'document';
+                const filepathVal = document.getElementById('filepath').value || 'document';
+                const filename = filepathVal.split('/').pop() || 'document';
                 document.getElementById('graph-stats').innerHTML = `Generated from: <span style="font-family: var(--font-mono);">${filename}</span><br>${data.nodes.length} nodes · ${data.edges.length} relationships`;
 
                 const container = document.getElementById('graph-container');
@@ -720,6 +922,13 @@
         html += propRow('TO', toNode ? toNode.label : edge.to);
         
         const props = edge.properties || {};
+        if (props.fact) {
+            html += `
+            <div class="blurb-box" style="margin-top: 0.5rem;">
+                <div class="blurb-title">EXTRACTED FACT</div>
+                <div class="blurb-content">${props.fact}</div>
+            </div>`;
+        }
         if (props.source) html += propRow('SOURCE', props.source);
         if (props.page) html += propRow('PAGE', props.page);
         

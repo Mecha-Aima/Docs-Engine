@@ -123,6 +123,93 @@ def to_vis_network_data(fixtures: list[dict[str, Any]]) -> dict[str, Any]:
         "fixtures": fixtures
     }
 
+def db_graph_to_vis_network_data(node_records: list[Any], edge_records: list[Any]) -> dict[str, Any]:
+    """
+    Transforms raw FalkorDB / Graphiti query records into vis-network node/edge format.
+    """
+    nodes_map: dict[str, dict[str, Any]] = {}
+    edges_list: list[dict[str, Any]] = []
+
+    for row in node_records:
+        n = row.get("n") if isinstance(row, dict) else row
+        if not n:
+            continue
+        props = getattr(n, "properties", {}) if hasattr(n, "properties") else (n if isinstance(n, dict) else {})
+        labels = getattr(n, "labels", []) if hasattr(n, "labels") else props.get("labels", [])
+        
+        node_id = props.get("uuid") or props.get("name") or str(getattr(n, "id", "node"))
+        name = props.get("name") or node_id
+        region = props.get("group_id") or props.get("region") or "GLOBAL"
+        color = REGION_COLORS.get(region, REGION_COLORS["GLOBAL"])
+        
+        node_type = labels[0] if labels else props.get("type", "Entity")
+        is_doc = "Document" in labels or node_type == "Document"
+        summary = props.get("summary") or props.get("blurb") or props.get("description") or ""
+
+        nodes_map[node_id] = {
+            "id": node_id,
+            "label": name,
+            "group": "document" if is_doc else "entity",
+            "color": {"background": "#333" if is_doc else color, "border": color if is_doc else "#fff"},
+            "font": {"color": "#fff"},
+            "shape": "box" if is_doc else "dot",
+            "size": 15 if not is_doc else 25,
+            "properties": {
+                "type": node_type,
+                "region": region,
+                "source": props.get("source_doc") or props.get("source") or name,
+                "lifecycle_stage": props.get("lifecycle_stage") or props.get("gl_agl_stage") or "FINAL",
+                "blurb": summary,
+            }
+        }
+
+    for row in edge_records:
+        r = row.get("r") if isinstance(row, dict) else None
+        a = row.get("a") if isinstance(row, dict) else None
+        b = row.get("b") if isinstance(row, dict) else None
+        
+        if not r:
+            continue
+            
+        r_props = getattr(r, "properties", {}) if hasattr(r, "properties") else (r if isinstance(r, dict) else {})
+        rel_type = getattr(r, "relation", None) or getattr(r, "type", None) or r_props.get("name") or "RELATES_TO"
+        
+        source_id = r_props.get("source_node_uuid") or r_props.get("source_uuid")
+        if not source_id and a:
+            a_props = getattr(a, "properties", {}) if hasattr(a, "properties") else {}
+            source_id = a_props.get("uuid") or a_props.get("name")
+            
+        target_id = r_props.get("target_node_uuid") or r_props.get("target_uuid")
+        if not target_id and b:
+            b_props = getattr(b, "properties", {}) if hasattr(b, "properties") else {}
+            target_id = b_props.get("uuid") or b_props.get("name")
+            
+        if source_id and target_id and source_id in nodes_map and target_id in nodes_map:
+            fact = r_props.get("fact") or ""
+            region = r_props.get("group_id") or "GLOBAL"
+            color = REGION_COLORS.get(region, REGION_COLORS["GLOBAL"])
+            
+            edges_list.append({
+                "from": source_id,
+                "to": target_id,
+                "label": rel_type,
+                "title": fact or rel_type,
+                "color": {"color": color, "highlight": "#58a6ff"},
+                "arrows": {"to": {"enabled": True, "scaleFactor": 1.2}},
+                "font": {"size": 11, "strokeWidth": 3, "strokeColor": "#161b22", "color": "#ccc"},
+                "properties": {
+                    "fact": fact,
+                    "region": region,
+                    "source": r_props.get("source_doc") or r_props.get("source") or ""
+                }
+            })
+
+    return {
+        "nodes": list(nodes_map.values()),
+        "edges": edges_list
+    }
+
+
 def render_graph_html(fixtures: list[dict[str, Any]]) -> str:
     """
     Returns a self-contained HTML string: <div> nodes + <svg> edges.

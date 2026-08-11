@@ -74,7 +74,7 @@ class BlurbGenerator:
         self.fallback_model = getattr(settings, "fallback_llm_model", "meta/llama-3.3-70b-instruct")
         
         self.concurrency_limit = getattr(settings, "blurb_concurrency_limit", 5)
-        self.semaphore = None
+        self.semaphore: asyncio.Semaphore | None = None
         
         prompt_path = Path(__file__).parent / "blurb_prompt.txt"
         if prompt_path.exists():
@@ -83,15 +83,23 @@ class BlurbGenerator:
         else:
             self.template = "Document: {{WHOLE_DOCUMENT}}\nChunk: {{CHUNK_TEXT}}\nWrite a 1-sentence context blurb."
 
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        if self.semaphore is None:
+            self.semaphore = asyncio.Semaphore(self.concurrency_limit)
+        return self.semaphore
+
     async def _generate_single_blurb(self, chunk: Any, full_document_text: str) -> tuple[str, str]:
-        async with self.semaphore:
+        async with self._get_semaphore():
             chunk_text = getattr(chunk, "text", "") if hasattr(chunk, "text") else chunk.get("text", "")
             chunk_id = getattr(chunk, "segment_id", "Unknown") if hasattr(chunk, "segment_id") else chunk.get("id", "Unknown")
-            prompt = self.template.replace("{{WHOLE_DOCUMENT}}", full_document_text).replace("{{CHUNK_TEXT}}", chunk_text)
+            
+            # Truncate document text to a safe context size (~3,000 chars) to prevent context limit errors
+            doc_context = full_document_text[:3000] if len(full_document_text) > 3000 else full_document_text
+            prompt = self.template.replace("{{WHOLE_DOCUMENT}}", doc_context).replace("{{CHUNK_TEXT}}", chunk_text)
             
             # 1. Try primary client with exponential backoff
-            max_attempts = 3
-            base_delay = 1.0
+            max_attempts = 4
+            base_delay = 1.5
             
             for attempt in range(max_attempts):
                 try:
@@ -108,16 +116,19 @@ class BlurbGenerator:
                 except openai.AuthenticationError as auth_err:
                     logger.warning(f"[BlurbGenerator] Primary LLM Authentication failed for chunk {chunk_id}: {auth_err}. Failing fast.")
                     break
-                except (openai.RateLimitError, openai.InternalServerError) as retry_err:
-                    if attempt == max_attempts - 1:
-                        logger.warning(f"[BlurbGenerator] Primary LLM retries exhausted for chunk {chunk_id} ({retry_err}). Attempting NVIDIA NIM fallback...")
-                        break
-                    jitter = random.uniform(0, 1)
-                    delay = base_delay * (2 ** attempt) + jitter
-                    await asyncio.sleep(delay)
                 except Exception as primary_err:
-                    logger.warning(f"[BlurbGenerator] Primary LLM call failed for chunk {chunk_id} ({primary_err}). Attempting NVIDIA NIM fallback...")
-                    break
+                    err_msg = str(primary_err)
+                    is_rate_limit = "429" in err_msg or "Too Many Requests" in err_msg or isinstance(primary_err, openai.RateLimitError)
+                    
+                    if is_rate_limit and attempt < max_attempts - 1:
+                        jitter = random.uniform(0.2, 0.8)
+                        delay = base_delay * (2 ** attempt) + jitter
+                        await asyncio.sleep(delay)
+                        continue
+                    
+                    if attempt == max_attempts - 1 or not is_rate_limit:
+                        logger.warning(f"[BlurbGenerator] Primary LLM retries exhausted for chunk {chunk_id} ({primary_err}). Attempting NVIDIA NIM fallback...")
+                        break
     
             # 2. Try NVIDIA NIM fallback client
             try:
@@ -138,8 +149,7 @@ class BlurbGenerator:
             return (chunk_id, heuristic_blurb)
 
     async def generate_blurbs(self, chunks: list[Any], full_document_text: str) -> dict[str, str]:
-        if self.semaphore is None:
-            self.semaphore = asyncio.Semaphore(self.concurrency_limit)
+        self._get_semaphore()
 
         from knowledge_engine.config import get_settings
         from knowledge_engine.ingestion.segmentation.chunker import should_skip_extraction

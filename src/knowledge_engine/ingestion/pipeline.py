@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from knowledge_engine.config import get_graphiti_client
+from knowledge_engine.config import get_graphiti_client, get_settings
 from knowledge_engine.graph.schema import (
     get_edge_type_map,
     get_edge_types,
@@ -110,6 +110,7 @@ async def add_document(
     use_llm_blurbs: bool = True,
     force: bool = False,
     extra_metadata: dict[str, Any] | None = None,
+    progress_callback: Any = None,
 ) -> list[Episode]:
     """
     Full ingestion pipeline for a single document. (DOC-11)
@@ -134,13 +135,19 @@ async def add_document(
         return []
 
     # 1. Parse document using layout-aware Docling parser
+    if progress_callback:
+        progress_callback("parse", "running", f"Parsing layout with Docling ({path.name})...")
     print(f"[Ingestion] Parsing document: {path.name}", flush=True)
     logger.info(f"[Ingestion] Parsing document: {path.name}")
     parser = DoclingParser(ocr_enabled=False)
     conversion_result = parser.parse(path)
     docling_doc = conversion_result.document
+    if progress_callback:
+        progress_callback("parse", "complete", f"Parsed layout for {path.name}")
 
     # 2. Segment document along structural boundaries
+    if progress_callback:
+        progress_callback("segment", "running", f"Segmenting document ({path.name})...")
     print(f"[Ingestion] Segmenting layout for: {path.name}", flush=True)
     logger.info(f"[Ingestion] Segmenting layout for: {path.name}")
     segmenter = LayoutSegmenter()
@@ -149,9 +156,15 @@ async def add_document(
     if not segments:
         print(f"[Ingestion] Warning: No valid segments extracted from: {path.name}", flush=True)
         logger.warning(f"[Ingestion] No valid segments extracted from: {path.name}")
+        if progress_callback:
+            progress_callback("segment", "complete", f"No valid segments in {path.name}")
         return []
+    if progress_callback:
+        progress_callback("segment", "complete", f"Extracted {len(segments)} layout segments")
 
     # 3. Generate contextual blurbs
+    if progress_callback:
+        progress_callback("blurbs", "running", f"Generating blurbs for {len(segments)} segments...")
     blurbs: dict[str, str] = {}
     if use_llm_blurbs:
         try:
@@ -164,6 +177,9 @@ async def add_document(
             blurbs = generate_blurbs_for_document(segments, doc_title=path.stem)
     else:
         blurbs = generate_blurbs_for_document(segments, doc_title=path.stem)
+
+    if progress_callback:
+        progress_callback("blurbs", "complete", f"Generated blurbs for {len(segments)} segments")
 
     # 4. Package metadata & build episodes
     extra = {**(inferred.get("extra") or {}), **(extra_metadata or {}), "file_hash": file_hash}
@@ -205,6 +221,8 @@ async def add_document(
             client = None
 
     if client is not None:
+        if progress_callback:
+            progress_callback("submit", "running", f"Submitting {len(graph_episodes)} episodes to FalkorDB...")
         print(f"[Ingestion] Submitting {len(episodes)} episodes to Graphiti (region: {final_region})...", flush=True)
         logger.info(f"[Ingestion] Submitting {len(episodes)} episodes to Graphiti (region: {final_region})...")
         entity_types = _get_cached_entity_types()
@@ -230,6 +248,9 @@ async def add_document(
                 )
             except Exception as e:
                 logger.error(f"[Ingestion] Failed to submit episode '{ep.episode_id}': {e}")
+
+        if progress_callback:
+            progress_callback("submit", "complete", f"Submitted {len(graph_episodes)} episodes to FalkorDB")
 
     _INGESTED_HASH_CACHE.add(file_hash)
     print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).", flush=True)

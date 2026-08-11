@@ -27,6 +27,7 @@ htmlcov/
 
 # Local sample corpus; keep synthetic committed fixtures under tests/fixtures/
 docs/sample-docs/
+demo/uploads
 
 # Governance log — commit this; it is shared team data
 # eval/governance_log.jsonl  ← intentionally NOT ignored
