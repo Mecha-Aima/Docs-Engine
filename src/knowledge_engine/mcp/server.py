@@ -70,13 +70,21 @@ from knowledge_engine import config as ke_config
 from knowledge_engine.mcp import handlers
 from knowledge_engine.mcp.contract import (
     AddEpisodeResponse,
+    CompareDocumentsResponse,
+    DeleteDocumentResponse,
     DeleteEpisodeResponse,
     ErrorCode,
+    ExploreTopicsResponse,
     GetEntityResponse,
+    GetEntitySubgraphResponse,
+    GetIngestionStatusResponse,
     GraphStatusResponse,
+    IngestDocumentResponse,
     ListEpisodesResponse,
+    MultiQuerySearchResponse,
     SearchEntitiesResponse,
     SearchFactsResponse,
+    TraceFactHistoryResponse,
     make_error,
 )
 from knowledge_engine.mcp.provenance import Provenance
@@ -383,6 +391,190 @@ async def delete_episode(uuid: str) -> DeleteEpisodeResponse:
 async def graph_status() -> GraphStatusResponse:
     ctx = get_app_context()
     return await handlers.graph_status(ctx.graphiti, known_regions=ctx.known_regions)
+
+
+@mcp.tool(
+    title="Ingest document",
+    description=(
+        "Full document intake pipeline: submits a local file path (PDF, DOCX, XLSX, Markdown) "
+        "for layout-aware parsing, structural segmentation, contextual blurb generation, "
+        "and multi-region graph ingestion."
+    ),
+)
+async def ingest_document(
+    file_path: str,
+    region: str | None = None,
+    lifecycle_stage: str | None = None,
+    force: bool = False,
+    use_llm_blurbs: bool = True,
+) -> IngestDocumentResponse:
+    ctx = get_app_context()
+    return await handlers.ingest_document(
+        ctx.graphiti,
+        file_path=file_path,
+        region=region,
+        lifecycle_stage=lifecycle_stage,
+        force=force,
+        use_llm_blurbs=use_llm_blurbs,
+        known_regions=ctx.known_regions,
+    )
+
+
+@mcp.tool(
+    title="Delete document",
+    description=(
+        "Retract an entire document and all its derived episodes from the graph. "
+        "Shared entities and facts supported by other active documents are preserved."
+    ),
+)
+async def delete_document(
+    source_document_id: str | None = None,
+    source_filename: str | None = None,
+    region: str | None = None,
+) -> DeleteDocumentResponse:
+    ctx = get_app_context()
+    return await handlers.delete_document(
+        ctx.graphiti,
+        source_document_id=source_document_id,
+        source_filename=source_filename,
+        region=region,
+        known_regions=ctx.known_regions,
+    )
+
+
+@mcp.tool(
+    title="Get ingestion status",
+    description=(
+        "Check processing and idempotency status for a document. Reports whether "
+        "the file or document ID has already been ingested, its episode count, and regions."
+    ),
+)
+async def get_ingestion_status(
+    file_path: str | None = None,
+    source_document_id: str | None = None,
+) -> GetIngestionStatusResponse:
+    ctx = get_app_context()
+    return await handlers.get_ingestion_status(
+        ctx.graphiti,
+        file_path=file_path,
+        source_document_id=source_document_id,
+        known_regions=ctx.known_regions,
+    )
+
+
+@mcp.tool(
+    title="Get entity subgraph",
+    description=(
+        "Extract an N-hop neighborhood subgraph around a central entity to analyze "
+        "connected concepts, capabilities, or policies. Hop depth is bounded."
+    ),
+)
+async def get_entity_subgraph(
+    uuid: str,
+    depth: int = 1,
+    region: str | None = None,
+    include_superseded: bool = False,
+) -> GetEntitySubgraphResponse:
+    ctx = get_app_context()
+    return await handlers.get_entity_subgraph(
+        ctx.graphiti,
+        uuid=uuid,
+        depth=depth,
+        region=region,
+        include_superseded=include_superseded,
+        known_regions=ctx.known_regions,
+    )
+
+
+@mcp.tool(
+    title="Multi-query search",
+    description=(
+        "Execute multi-faceted enterprise search via query variations and HyDE decomposition, "
+        "fusing multi-signal search results with Reciprocal Rank Fusion."
+    ),
+)
+async def multi_query_search(
+    query: str,
+    group_ids: list[str] | None = None,
+    limit: int = 10,
+    include_superseded: bool = False,
+) -> MultiQuerySearchResponse:
+    ctx = get_app_context()
+    return await handlers.multi_query_search(
+        ctx.graphiti,
+        query=query,
+        group_ids=group_ids,
+        limit=limit,
+        include_superseded=include_superseded,
+        known_regions=ctx.known_regions,
+    )
+
+
+@mcp.tool(
+    title="Compare documents",
+    description=(
+        "Compare facts, policies, or specifications extracted from Document A vs Document B. "
+        "Identifies common entities, unique facts, and potential conflicting statements."
+    ),
+)
+async def compare_documents(
+    doc_a_id: str,
+    doc_b_id: str,
+    topic: str | None = None,
+    group_ids: list[str] | None = None,
+) -> CompareDocumentsResponse:
+    ctx = get_app_context()
+    return await handlers.compare_documents(
+        ctx.graphiti,
+        doc_a_id=doc_a_id,
+        doc_b_id=doc_b_id,
+        topic=topic,
+        group_ids=group_ids,
+        known_regions=ctx.known_regions,
+    )
+
+
+@mcp.tool(
+    title="Explore topics",
+    description=(
+        "Surface high-level semantic topic clusters across the graph generated by "
+        "Graphiti's Leiden community detection algorithm."
+    ),
+)
+async def explore_topics(
+    group_ids: list[str] | None = None,
+    limit: int = 10,
+) -> ExploreTopicsResponse:
+    ctx = get_app_context()
+    return await handlers.explore_topics(
+        ctx.graphiti,
+        group_ids=group_ids,
+        limit=limit,
+        known_regions=ctx.known_regions,
+    )
+
+
+@mcp.tool(
+    title="Trace fact history",
+    description=(
+        "Audit the temporal evolution of relationships for an entity over time. "
+        "Traces GL -> AGL supersession timeline and disputed facts across document revisions."
+    ),
+)
+async def trace_fact_history(
+    entity_uuid: str,
+    relation_name: str | None = None,
+    region: str | None = None,
+) -> TraceFactHistoryResponse:
+    ctx = get_app_context()
+    return await handlers.trace_fact_history(
+        ctx.graphiti,
+        entity_uuid=entity_uuid,
+        relation_name=relation_name,
+        region=region,
+        known_regions=ctx.known_regions,
+    )
+
 
 
 # ---------------------------------------------------------------------------

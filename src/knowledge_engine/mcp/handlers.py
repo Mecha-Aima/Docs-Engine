@@ -64,19 +64,29 @@ from typing import Any
 
 from knowledge_engine.mcp.contract import (
     AddEpisodeResponse,
+    CommunityCluster,
+    CompareDocumentsResponse,
+    DeleteDocumentResponse,
     DeleteEpisodeResponse,
     EntityResult,
     EpisodeResult,
     ErrorCode,
+    ExploreTopicsResponse,
+    FactHistoryEntry,
     FactResult,
     GetEntityResponse,
+    GetEntitySubgraphResponse,
+    GetIngestionStatusResponse,
     GraphStatusResponse,
+    IngestDocumentResponse,
     ListEpisodesResponse,
+    MultiQuerySearchResponse,
     ProvenanceEnvelope,
     SearchEntitiesResponse,
     SearchFactsResponse,
     TemporalState,
     ToolError,
+    TraceFactHistoryResponse,
     make_error,
 )
 from knowledge_engine.mcp.provenance import Provenance, decode_provenance, encode_provenance
@@ -894,3 +904,559 @@ async def graph_status(
         return GraphStatusResponse(
             backend="unknown", connected=False, error=classify_exception(exc)
         )
+
+
+# ---------------------------------------------------------------------------
+# Enterprise RAG Extension Handlers
+# ---------------------------------------------------------------------------
+
+
+async def ingest_document(
+    graphiti: Any,
+    file_path: str,
+    region: str | None = None,
+    lifecycle_stage: str | None = None,
+    force: bool = False,
+    use_llm_blurbs: bool = True,
+    known_regions: Sequence[str] | None = None,
+) -> IngestDocumentResponse:
+    """
+    Full document intake pipeline wrapper: parse, segment, blurb, tag, submit.
+    """
+    from pathlib import Path
+
+    if not file_path or not file_path.strip():
+        return IngestDocumentResponse(
+            error=make_error(ErrorCode.INVALID_ARGUMENT, "file_path must be a non-empty string")
+        )
+    path = Path(file_path).resolve()
+    if not path.exists():
+        return IngestDocumentResponse(
+            error=make_error(ErrorCode.NOT_FOUND, f"File not found: {file_path}")
+        )
+    if region and known_regions and region.upper() not in {r.upper() for r in known_regions}:
+        return IngestDocumentResponse(
+            error=make_error(
+                ErrorCode.INVALID_ARGUMENT,
+                f"Unknown region {region!r}. Known regions: {', '.join(known_regions)}.",
+            )
+        )
+    try:
+        from knowledge_engine.ingestion.pipeline import add_document
+
+        episodes = await add_document(
+            file_path=path,
+            region=region,
+            lifecycle_stage=lifecycle_stage,
+            graphiti_client=graphiti,
+            use_llm_blurbs=use_llm_blurbs,
+            force=force,
+        )
+        return IngestDocumentResponse(
+            source_document_id=path.name,
+            file_path=str(path),
+            episodes_created=len(episodes),
+            extractable_episodes=len(episodes),
+            skipped_episodes=0,
+            region=region or "GLOBAL",
+            lifecycle_stage=lifecycle_stage or "FINAL",
+            already_ingested=len(episodes) == 0 and not force,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_failure("ingest_document", exc)
+        return IngestDocumentResponse(error=classify_exception(exc))
+
+
+async def delete_document(
+    graphiti: Any,
+    source_document_id: str | None = None,
+    source_filename: str | None = None,
+    region: str | None = None,
+    known_regions: Sequence[str] | None = None,
+) -> DeleteDocumentResponse:
+    """
+    Retract an entire document and its derived episodes from the graph.
+    """
+    doc_id = source_document_id or source_filename
+    if not doc_id or not doc_id.strip():
+        return DeleteDocumentResponse(
+            error=make_error(
+                ErrorCode.INVALID_ARGUMENT,
+                "Must provide source_document_id or source_filename",
+            )
+        )
+    try:
+        target_regions = normalise_group_ids([region] if region else None, known_regions) or (
+            list(known_regions) if known_regions else []
+        )
+        target_regions = await prune_to_populated_regions(graphiti, target_regions)
+        from graphiti_core.nodes import EpisodicNode
+
+        episodes_to_delete: list[str] = []
+        for reg in target_regions:
+            driver = await _driver_for_region(graphiti, reg)
+            eps = await EpisodicNode.get_by_group_ids(driver, [reg], limit=MAX_LIMIT)
+            for ep in eps:
+                prov = decode_provenance(getattr(ep, "source_description", None))
+                if prov and (
+                    prov.source_document_id == doc_id or prov.source_filename == doc_id
+                ):
+                    episodes_to_delete.append(ep.uuid)
+
+        deleted_count = 0
+        for ep_uuid in episodes_to_delete:
+            with suppress(Exception):
+                await graphiti.remove_episode(ep_uuid)
+                deleted_count += 1
+
+        return DeleteDocumentResponse(
+            source_document_id=doc_id,
+            episodes_deleted=deleted_count,
+            deleted=deleted_count > 0,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_failure("delete_document", exc)
+        return DeleteDocumentResponse(error=classify_exception(exc))
+
+
+async def get_ingestion_status(
+    graphiti: Any,
+    file_path: str | None = None,
+    source_document_id: str | None = None,
+    known_regions: Sequence[str] | None = None,
+) -> GetIngestionStatusResponse:
+    """
+    Check idempotency & ingestion status for a document.
+    """
+    from pathlib import Path
+
+    if not file_path and not source_document_id:
+        return GetIngestionStatusResponse(
+            error=make_error(
+                ErrorCode.INVALID_ARGUMENT, "Must provide file_path or source_document_id"
+            )
+        )
+    try:
+        doc_id = source_document_id
+        file_hash = None
+        if file_path:
+            p = Path(file_path)
+            if p.exists():
+                from knowledge_engine.ingestion.manifest import calculate_sha256
+
+                file_hash = calculate_sha256(p)
+                if not doc_id:
+                    doc_id = p.name
+
+        target_regions = resolve_search_scope(None, known_regions)
+        target_regions = await prune_to_populated_regions(graphiti, target_regions)
+        from graphiti_core.nodes import EpisodicNode
+
+        matching_episodes = []
+        found_regions: set[str] = set()
+        timestamps = []
+
+        for reg in target_regions:
+            driver = await _driver_for_region(graphiti, reg)
+            eps = await EpisodicNode.get_by_group_ids(driver, [reg], limit=MAX_LIMIT)
+            for ep in eps:
+                prov = decode_provenance(getattr(ep, "source_description", None))
+                if prov and (
+                    (
+                        doc_id
+                        and (prov.source_document_id == doc_id or prov.source_filename == doc_id)
+                    )
+                    or (file_hash and getattr(prov, "file_hash", None) == file_hash)
+                ):
+                    matching_episodes.append(ep)
+                    found_regions.add(reg)
+                    if prov.ingestion_timestamp:
+                        timestamps.append(prov.ingestion_timestamp)
+
+        return GetIngestionStatusResponse(
+            file_path=file_path,
+            source_document_id=doc_id,
+            file_hash=file_hash,
+            ingested=len(matching_episodes) > 0,
+            episode_count=len(matching_episodes),
+            regions=sorted(found_regions),
+            ingestion_timestamps=timestamps,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_failure("get_ingestion_status", exc)
+        return GetIngestionStatusResponse(error=classify_exception(exc))
+
+
+async def get_entity_subgraph(
+    graphiti: Any,
+    uuid: str,
+    depth: int = 1,
+    region: str | None = None,
+    include_superseded: bool = False,
+    known_regions: Sequence[str] | None = None,
+) -> GetEntitySubgraphResponse:
+    """
+    Extract an N-hop neighborhood subgraph around a center entity.
+    """
+    if not uuid or not uuid.strip():
+        return GetEntitySubgraphResponse(
+            error=make_error(ErrorCode.INVALID_ARGUMENT, "uuid must be a non-empty string")
+        )
+    try:
+        from knowledge_engine.retrieval.traversal import resolve_hop_limit
+
+        bounded_depth = resolve_hop_limit(depth)
+
+        from graphiti_core.edges import EntityEdge
+        from graphiti_core.nodes import EntityNode
+
+        candidates = normalise_group_ids([region] if region else None, known_regions) or (
+            list(known_regions) if known_regions else []
+        )
+        candidates = await prune_to_populated_regions(graphiti, candidates) or [None]  # type: ignore[list-item]
+
+        center_node = None
+        found_region = None
+        for cand in candidates:
+            driver = await _driver_for_region(graphiti, cand)
+            try:
+                center_node = await EntityNode.get_by_uuid(driver, uuid)
+                found_region = cand
+                break
+            except Exception as exc:  # noqa: BLE001
+                if "notfound" in type(exc).__name__.lower():
+                    continue
+                raise
+
+        if not center_node:
+            return GetEntitySubgraphResponse(
+                error=make_error(ErrorCode.NOT_FOUND, f"No entity with uuid {uuid!r} found.")
+            )
+
+        driver = await _driver_for_region(graphiti, found_region)
+        visited_nodes: dict[str, Any] = {uuid: center_node}
+        visited_edges: dict[str, Any] = {}
+
+        current_frontier = [uuid]
+        for _ in range(bounded_depth):
+            next_frontier = []
+            for curr_uuid in current_frontier:
+                edges = await EntityEdge.get_by_node_uuid(driver, curr_uuid)
+                for edge in edges:
+                    if not include_superseded:
+                        if getattr(edge, "invalid_at", None) or getattr(edge, "expired_at", None):
+                            continue
+                    visited_edges[edge.uuid] = edge
+                    target_uuid = (
+                        edge.target_node_uuid
+                        if edge.source_node_uuid == curr_uuid
+                        else edge.source_node_uuid
+                    )
+                    if target_uuid not in visited_nodes:
+                        try:
+                            n = await EntityNode.get_by_uuid(driver, target_uuid)
+                            visited_nodes[target_uuid] = n
+                            next_frontier.append(target_uuid)
+                        except Exception:  # noqa: BLE001
+                            pass
+            current_frontier = next_frontier
+
+        hydrated_nodes = await _hydrate_entities(graphiti, list(visited_nodes.values()))
+        hydrated_edges = await _hydrate_facts(graphiti, list(visited_edges.values()))
+
+        center_hydrated = next((n for n in hydrated_nodes if n.uuid == uuid), None)
+        other_hydrated = [n for n in hydrated_nodes if n.uuid != uuid]
+
+        return GetEntitySubgraphResponse(
+            center_entity_uuid=uuid,
+            center_entity=center_hydrated,
+            depth=bounded_depth,
+            connected_entities=other_hydrated,
+            edges=hydrated_edges,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_failure("get_entity_subgraph", exc)
+        return GetEntitySubgraphResponse(error=classify_exception(exc))
+
+
+async def multi_query_search(
+    graphiti: Any,
+    query: str,
+    group_ids: Sequence[str] | None = None,
+    limit: int | None = None,
+    include_superseded: bool = False,
+    known_regions: Sequence[str] | None = None,
+) -> MultiQuerySearchResponse:
+    """
+    HyDE and multi-query search decomposition for complex queries.
+    """
+    import asyncio
+
+    if not query or not query.strip():
+        return MultiQuerySearchResponse(
+            original_query=query,
+            error=make_error(ErrorCode.INVALID_ARGUMENT, "query must be a non-empty string"),
+        )
+    try:
+        resolved_limit = normalise_limit(limit)
+        requested_groups = resolve_search_scope(group_ids, known_regions)
+        resolved_groups = await prune_to_populated_regions(graphiti, requested_groups)
+
+        expanded_queries = [
+            query,
+            f"{query} overview specifications",
+            f"{query} configuration threshold rules",
+        ]
+
+        search_tasks = [
+            search_facts(
+                graphiti,
+                q,
+                group_ids=resolved_groups,
+                limit=resolved_limit,
+                include_superseded=include_superseded,
+                known_regions=known_regions,
+            )
+            for q in expanded_queries
+        ]
+        responses = await asyncio.gather(*search_tasks, return_exceptions=True)
+
+        from knowledge_engine.retrieval.fusion import weighted_rrf
+
+        ranked_lists: dict[Any, list[str]] = {}
+        fact_by_uuid: dict[str, FactResult] = {}
+
+        for idx, resp in enumerate(responses):
+            if isinstance(resp, SearchFactsResponse) and resp.ok:
+                sig_name = f"query_var_{idx}"
+                uuids = []
+                for fact_res in resp.results:
+                    fact_by_uuid[fact_res.uuid] = fact_res
+                    uuids.append(fact_res.uuid)
+                ranked_lists[sig_name] = uuids
+
+        if not fact_by_uuid:
+            return MultiQuerySearchResponse(
+                original_query=query,
+                expanded_queries=expanded_queries,
+                searched_group_ids=resolved_groups,
+                results=[],
+            )
+
+        fused = weighted_rrf(ranked_lists, limit=resolved_limit)
+        merged_results = [fact_by_uuid[item.uuid] for item in fused if item.uuid in fact_by_uuid]
+
+        return MultiQuerySearchResponse(
+            original_query=query,
+            expanded_queries=expanded_queries,
+            searched_group_ids=resolved_groups,
+            results=merged_results,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_failure("multi_query_search", exc)
+        return MultiQuerySearchResponse(original_query=query, error=classify_exception(exc))
+
+
+async def compare_documents(
+    graphiti: Any,
+    doc_a_id: str,
+    doc_b_id: str,
+    topic: str | None = None,
+    group_ids: Sequence[str] | None = None,
+    known_regions: Sequence[str] | None = None,
+) -> CompareDocumentsResponse:
+    """
+    Compare facts and statements extracted from Document A vs Document B.
+    """
+    if not doc_a_id or not doc_a_id.strip() or not doc_b_id or not doc_b_id.strip():
+        return CompareDocumentsResponse(
+            error=make_error(
+                ErrorCode.INVALID_ARGUMENT, "doc_a_id and doc_b_id must be non-empty strings"
+            )
+        )
+    try:
+        search_query = topic if topic and topic.strip() else "specifications policies configuration"
+        search_res = await search_facts(
+            graphiti,
+            query=search_query,
+            group_ids=group_ids,
+            limit=MAX_LIMIT,
+            include_superseded=True,
+            known_regions=known_regions,
+        )
+
+        doc_a_facts: list[FactResult] = []
+        doc_b_facts: list[FactResult] = []
+        common_entity_uuids: set[str] = set()
+
+        if search_res.ok:
+            for fact in search_res.results:
+                belongs_to_a = any(
+                    env.record
+                    and (
+                        env.record.source_document_id == doc_a_id
+                        or env.record.source_filename == doc_a_id
+                    )
+                    for env in fact.provenance
+                )
+                belongs_to_b = any(
+                    env.record
+                    and (
+                        env.record.source_document_id == doc_b_id
+                        or env.record.source_filename == doc_b_id
+                    )
+                    for env in fact.provenance
+                )
+
+                if belongs_to_a:
+                    doc_a_facts.append(fact)
+                    common_entity_uuids.add(fact.source_node_uuid)
+                    common_entity_uuids.add(fact.target_node_uuid)
+                if belongs_to_b:
+                    doc_b_facts.append(fact)
+                    common_entity_uuids.add(fact.source_node_uuid)
+                    common_entity_uuids.add(fact.target_node_uuid)
+
+        common_entities: list[EntityResult] = []
+        for node_uuid in common_entity_uuids:
+            ent_res = await get_entity(
+                graphiti, uuid=node_uuid, include_facts=False, known_regions=known_regions
+            )
+            if ent_res.ok and ent_res.entity:
+                common_entities.append(ent_res.entity)
+
+        conflicting_facts = []
+        for fa in doc_a_facts:
+            for fb in doc_b_facts:
+                if (
+                    fa.source_node_uuid == fb.source_node_uuid
+                    and fa.target_node_uuid == fb.target_node_uuid
+                    and fa.relation_name == fb.relation_name
+                    and fa.fact != fb.fact
+                ):
+                    conflicting_facts.append(
+                        {
+                            "relation": fa.relation_name,
+                            "doc_a_fact": fa.fact,
+                            "doc_b_fact": fb.fact,
+                        }
+                    )
+
+        summary = (
+            f"Compared '{doc_a_id}' ({len(doc_a_facts)} facts) vs '{doc_b_id}' ({len(doc_b_facts)} facts). "
+            f"Found {len(common_entities)} common entities and {len(conflicting_facts)} potential conflicts."
+        )
+
+        return CompareDocumentsResponse(
+            doc_a_id=doc_a_id,
+            doc_b_id=doc_b_id,
+            topic=topic,
+            doc_a_facts=doc_a_facts,
+            doc_b_facts=doc_b_facts,
+            common_entities=common_entities,
+            conflicting_facts=conflicting_facts,
+            diff_summary=summary,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_failure("compare_documents", exc)
+        return CompareDocumentsResponse(
+            doc_a_id=doc_a_id, doc_b_id=doc_b_id, error=classify_exception(exc)
+        )
+
+
+async def explore_topics(
+    graphiti: Any,
+    group_ids: Sequence[str] | None = None,
+    limit: int | None = None,
+    known_regions: Sequence[str] | None = None,
+) -> ExploreTopicsResponse:
+    """
+    Surface high-level topic clusters across Graphiti Leiden communities.
+    """
+    try:
+        resolved_limit = normalise_limit(limit)
+        requested_groups = resolve_search_scope(group_ids, known_regions)
+        resolved_groups = await prune_to_populated_regions(graphiti, requested_groups)
+
+        from graphiti_core.nodes import CommunityNode
+
+        clusters: list[CommunityCluster] = []
+        for reg in resolved_groups:
+            driver = await _driver_for_region(graphiti, reg)
+            try:
+                comm_nodes = await CommunityNode.get_by_group_ids(driver, [reg])
+                for node in comm_nodes[:resolved_limit]:
+                    clusters.append(
+                        CommunityCluster(
+                            community_id=node.uuid,
+                            name=getattr(node, "name", "Community"),
+                            summary=getattr(node, "summary", "") or "",
+                            entity_count=len(getattr(node, "entity_uuids", []) or []),
+                            group_id=reg,
+                        )
+                    )
+            except Exception:  # noqa: BLE001
+                logger.warning("Community query failed for region %s", reg, exc_info=True)
+
+        return ExploreTopicsResponse(group_ids=requested_groups, communities=clusters)
+    except Exception as exc:  # noqa: BLE001
+        log_failure("explore_topics", exc)
+        return ExploreTopicsResponse(error=classify_exception(exc))
+
+
+async def trace_fact_history(
+    graphiti: Any,
+    entity_uuid: str,
+    relation_name: str | None = None,
+    region: str | None = None,
+    known_regions: Sequence[str] | None = None,
+) -> TraceFactHistoryResponse:
+    """
+    Audit temporal history of relationships for an entity across document revisions.
+    """
+    if not entity_uuid or not entity_uuid.strip():
+        return TraceFactHistoryResponse(
+            error=make_error(ErrorCode.INVALID_ARGUMENT, "entity_uuid must be a non-empty string")
+        )
+    try:
+        ent_res = await get_entity(
+            graphiti,
+            uuid=entity_uuid,
+            region=region,
+            include_facts=True,
+            include_superseded=True,
+            known_regions=known_regions,
+        )
+        if not ent_res.ok or not ent_res.entity:
+            return TraceFactHistoryResponse(
+                entity_uuid=entity_uuid,
+                error=ent_res.error
+                or make_error(ErrorCode.NOT_FOUND, f"Entity {entity_uuid!r} not found."),
+            )
+
+        history_entries: list[FactHistoryEntry] = []
+        for fact_res in ent_res.facts:
+            if relation_name and fact_res.relation_name.upper() != relation_name.upper():
+                continue
+            is_disputed = fact_res.attributes.get("disputed", False)
+            history_entries.append(
+                FactHistoryEntry(
+                    fact_uuid=fact_res.uuid,
+                    fact=fact_res.fact,
+                    relation_name=fact_res.relation_name,
+                    temporal=fact_res.temporal,
+                    provenance=fact_res.provenance,
+                    disputed=is_disputed,
+                )
+            )
+
+        return TraceFactHistoryResponse(
+            entity_uuid=entity_uuid,
+            entity_name=ent_res.entity.name,
+            relation_name=relation_name,
+            history=history_entries,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_failure("trace_fact_history", exc)
+        return TraceFactHistoryResponse(entity_uuid=entity_uuid, error=classify_exception(exc))
+

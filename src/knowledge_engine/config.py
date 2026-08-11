@@ -50,6 +50,7 @@ OPENAI_COMPATIBLE_BASE_URLS: dict[str, str] = {
     "openrouter": "https://openrouter.ai/api/v1",
     "nvidia_nim": "https://integrate.api.nvidia.com/v1",
     "deepseek": "https://api.deepseek.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
 }
 
 GraphBackend = Literal["falkordb", "neo4j"]
@@ -94,8 +95,8 @@ class Settings(BaseSettings):
     neo4j_database: str = "neo4j"
 
     # --- LLM provider (DOC-32) ---------------------------------------------
-    llm_provider: str = "openrouter"
-    llm_model: str = "google/gemini-2.5-flash-lite"
+    llm_provider: str = "gemini"
+    llm_model: str = "gemini-3.6-flash"
     llm_api_key: str = ""
     llm_base_url: str | None = None
     llm_batch_mode: bool = True
@@ -116,10 +117,20 @@ class Settings(BaseSettings):
     # Override only when the LLM provider has no embeddings endpoint
     # (Anthropic and Groq do not).
     embedding_provider: str | None = None
-    embedding_model: str = "text-embedding-3-small"
+    embedding_model: str = "gemini-embedding-001"
     embedding_api_key: str | None = None
     embedding_base_url: str | None = None
     embedding_dim: int = 1024
+
+    @property
+    def resolved_llm_api_key(self) -> str:
+        return (
+            self.llm_api_key
+            or os.environ.get("GEMINI_API_KEY", "")
+            or os.environ.get("OPENAI_API_KEY", "")
+            or os.environ.get("OPENROUTER_API_KEY", "")
+            or os.environ.get("ANTHROPIC_API_KEY", "")
+        )
 
     # --- Regions (DOC-10) ---------------------------------------------------
     # NoDecode is required: without it pydantic-settings JSON-decodes any
@@ -305,27 +316,33 @@ def build_llm_client(settings: Settings | None = None) -> Any:
         from graphiti_core.llm_client.anthropic_client import AnthropicClient
 
         return AnthropicClient(
-            config=LLMConfig(api_key=settings.llm_api_key, model=settings.llm_model)
+            config=LLMConfig(api_key=settings.resolved_llm_api_key, model=settings.llm_model)
         )
 
     if provider == "gemini":
+        import graphiti_core.llm_client.gemini_client as gemini_module
         from graphiti_core.llm_client.gemini_client import GeminiClient
 
-        return GeminiClient(
-            config=LLMConfig(api_key=settings.llm_api_key, model=settings.llm_model)
+        gemini_module.DEFAULT_SMALL_MODEL = settings.llm_model
+        gemini_module.DEFAULT_MODEL = settings.llm_model
+
+        client = GeminiClient(
+            config=LLMConfig(api_key=settings.resolved_llm_api_key, model=settings.llm_model)
         )
+        client.small_model = settings.llm_model
+        return client
 
     if provider == "groq":
         from graphiti_core.llm_client.groq_client import GroqClient
 
-        return GroqClient(config=LLMConfig(api_key=settings.llm_api_key, model=settings.llm_model))
+        return GroqClient(config=LLMConfig(api_key=settings.resolved_llm_api_key, model=settings.llm_model))
 
     if provider == "openai":
         from graphiti_core.llm_client.openai_client import OpenAIClient
 
         return OpenAIClient(
             config=LLMConfig(
-                api_key=settings.llm_api_key,
+                api_key=settings.resolved_llm_api_key,
                 model=settings.llm_model,
                 base_url=settings.llm_base_url,
             )
@@ -378,7 +395,7 @@ def build_llm_client(settings: Settings | None = None) -> Any:
 
     return OpenAIGenericClient(
         config=LLMConfig(
-            api_key=settings.llm_api_key,
+            api_key=settings.resolved_llm_api_key,
             model=settings.llm_model,
             base_url=base_url,
         ),
@@ -578,7 +595,10 @@ def get_llm_client() -> Any:
     # missing-credentials config error into an import-time crash for callers
     # that only wanted to build the object. Let the 401 happen at call time,
     # where it is attributable.
-    return openai.AsyncOpenAI(api_key=settings.llm_api_key or "missing-api-key", base_url=base_url)
+    return openai.AsyncOpenAI(
+        api_key=settings.resolved_llm_api_key or "missing-api-key",
+        base_url=base_url,
+    )
 
 
 @lru_cache(maxsize=1)

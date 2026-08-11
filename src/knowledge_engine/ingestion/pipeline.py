@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from knowledge_engine.config import get_graphiti_client
+from knowledge_engine.config import get_graphiti_client, get_settings
 from knowledge_engine.graph.schema import (
     get_edge_type_map,
     get_edge_types,
@@ -212,17 +212,34 @@ async def add_document(
         edge_type_map = _get_cached_edge_type_map()
         ep_type = _get_episode_type()
 
+        from knowledge_engine.mcp.provenance import Provenance, encode_provenance
+
         for ep in graph_episodes:
             try:
                 ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
                 ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
 
+                stage_val = str(getattr(ep.metadata, "gl_agl_stage", "GL") or "GL").upper()
+                if stage_val not in ("GL", "AGL"):
+                    stage_val = "GL"
+
+                prov_rec = Provenance(
+                    source_document_id=path.name,
+                    source_filename=path.name,
+                    region=getattr(ep.metadata, "region", None) or final_region,
+                    lifecycle_stage=stage_val,
+                    section_path=str(getattr(ep.metadata, "section_path", "") or ""),
+                    page_start=getattr(ep.metadata, "page_number", None),
+                    page_end=getattr(ep.metadata, "page_number", None),
+                    content_type=str(getattr(ep, "segment_type", "paragraph") or "paragraph"),
+                )
+
                 await client.add_episode(
                     name=ep.episode_id,
                     episode_body=f"{ep.blurb}\n\n{ep.content}".strip(),
                     source=ep_type,
-                    source_description=f"{ep.metadata.region} {ep.metadata.gl_agl_stage} segment",
-                    group_id=ep.metadata.region or "GLOBAL",
+                    source_description=encode_provenance(prov_rec),
+                    group_id=ep.metadata.region or final_region,
                     reference_time=ref_time,
                     entity_types=entity_types,
                     edge_types=edge_types,
