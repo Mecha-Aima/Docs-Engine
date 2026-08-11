@@ -83,6 +83,22 @@ class BlurbGenerator:
         else:
             self.template = "Document: {{WHOLE_DOCUMENT}}\nChunk: {{CHUNK_TEXT}}\nWrite a 1-sentence context blurb."
 
+    async def _generate_document_summary(self, full_text: str) -> str:
+        """Hierarchical Roll-up: Compress the document context into a dense 200-word proxy to radically slash API input tokens."""
+        prompt = f"Summarize the core topics and context of the following document in exactly 200 words. This will be used as a context anchor for chunks.\n\nDOCUMENT:\n{full_text[:50000]}"
+        try:
+            logger.info("[BlurbGenerator] Generating hierarchical context roll-up proxy summary for massive document...")
+            response = await self.primary_client.chat.completions.create(
+                model=self.primary_model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=300
+            )
+            return response.choices[0].message.content.strip()
+        except Exception as e:
+            logger.warning(f"[BlurbGenerator] Summary roll-up failed ({e}). Defaulting to full text payload.")
+            return full_text
+
     async def _generate_single_blurb(self, chunk: Any, full_document_text: str) -> tuple[str, str]:
         async with self.semaphore:
             chunk_text = getattr(chunk, "text", "") if hasattr(chunk, "text") else chunk.get("text", "")
@@ -140,6 +156,12 @@ class BlurbGenerator:
     async def generate_blurbs(self, chunks: list[Any], full_document_text: str) -> dict[str, str]:
         if self.semaphore is None:
             self.semaphore = asyncio.Semaphore(self.concurrency_limit)
+            
+        # Optimization: Hierarchical Context Roll-up
+        # Shrink massive documents down to a small contextual proxy to save thousands of tokens on every chunk prompt
+        context_payload = full_document_text
+        if len(full_document_text) > 4000:
+            context_payload = await self._generate_document_summary(full_document_text)
 
         from knowledge_engine.config import get_settings
         from knowledge_engine.ingestion.segmentation.chunker import should_skip_extraction
@@ -163,7 +185,7 @@ class BlurbGenerator:
                 doc_title = str(chunk_id).split("-seg-")[0] if "-seg-" in str(chunk_id) else str(chunk_id)
                 results_direct[str(chunk_id)] = generate_blurb_heuristic(chunk, doc_title=doc_title, preceding_heading=current_heading)
             else:
-                tasks.append(self._generate_single_blurb(chunk, full_document_text))
+                tasks.append(self._generate_single_blurb(chunk, context_payload))
 
         if tasks:
             async_results = await asyncio.gather(*tasks)
