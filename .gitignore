@@ -46,3 +46,7 @@ Thumbs.db
 
 docs/sample-docs/*
 data/
+
+# Local-only working notes — not for the team repo
+CLAUDE_CONTEXT.md
+presentation_script.md

@@ -4,7 +4,8 @@ from knowledge_engine.ingestion.blurbs import BlurbGenerator
 
 async def run_test():
     print("Initializing Contextual Blurb Generator...")
-    # NOTE: Ensure OPENROUTER_API_KEY is set in your environment variables!
+    # NOTE: Requires the model configured via LLM_MODEL to be loaded and
+    # reachable at LLM_BASE_URL (see .env) -- for LM Studio, `lms load <model>`.
     generator = BlurbGenerator()
     
     # 1. Mock the full document (This is the giant text that gets cached by the LLM)
@@ -39,10 +40,10 @@ async def run_test():
     enriched_chunks = await generator.generate_blurbs(simulated_doc8_chunks, full_document)
     
     print("\n[Finished DOC-9 Output Ready for Graphiti!]")
-    for chunk in enriched_chunks:
+    for chunk_id, blurb_text in enriched_chunks.items():
         print("-" * 60)
-        print(f"ID: {chunk.get('id')}")
-        print(f"Final Text Sent to Graph:\n{chunk.get('text')}")
+        print(f"ID: {chunk_id}")
+        print(f"Blurb:\n{blurb_text}")
 
 if __name__ == "__main__":
     asyncio.run(run_test())

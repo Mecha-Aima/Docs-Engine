@@ -232,7 +232,7 @@ async def run_e2e_live_test(sample_doc_path: str, region: str, lifecycle_stage: 
             print_success(f"Comparison completed: {comp_res.get('diff_summary')}")
 
     print(f"\n================================================================================")
-    print(f"    ✅ ALL 8 MCP LIVE PIPELINE INTEGRATION STAGES COMPLETED SUCCESSFULLY        ")
+    print(f"    [PASS] ALL 8 MCP LIVE PIPELINE INTEGRATION STAGES COMPLETED SUCCESSFULLY        ")
     print(f"================================================================================\n", flush=True)
 
 
@@ -242,8 +242,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--sample-doc",
-        default="docs/sample_spec.md",
-        help="Relative or absolute path to sample document for ingestion (default: docs/sample_spec.md).",
+        default="tests/test_docs/_index.md",
+        help="Relative or absolute path to sample document for ingestion (default: tests/test_docs/_index.md).",
     )
     parser.add_argument(
         "--region",
@@ -276,7 +276,7 @@ import pytest
 @pytest.mark.asyncio
 async def test_live_mcp_pipeline_pytest() -> None:
     # Run default sample document through live pipeline test helper
-    sample_doc = "docs/sample-docs/sample_spec.md"
+    sample_doc = "tests/test_docs/_index.md"
     await run_e2e_live_test(sample_doc, region="MY", lifecycle_stage="GL", force_reingest=False)
 
 

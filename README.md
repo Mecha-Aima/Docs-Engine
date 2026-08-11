@@ -73,6 +73,8 @@ cp infra/.env.example .env
 # Edit .env with your LLM API key and graph DB settings
 ```
 
+For LM Studio, set `LLM_PROVIDER=lmstudio` and `LLM_STRUCTURED_OUTPUT_MODE=json_schema` so Graphiti asks the local OpenAI-compatible endpoint for schema-enforced JSON, which is the mode LM Studio accepts. See "Running Fully Local (LM Studio)" below for the full local-model setup — which models to load, and two non-obvious gotchas that cost real debugging time.
+
 ### 3. Start the graph database
 
 ```bash
@@ -84,6 +86,90 @@ docker compose -f infra/docker-compose.yml up -d falkordb
 ```bash
 uv run pytest tests/ -v
 ```
+
+---
+
+## Running Fully Local (LM Studio)
+
+The pipeline can run entirely offline against [LM Studio](https://lmstudio.ai/)'s local
+OpenAI-compatible server instead of a paid API — useful once cloud rate limits become the
+bottleneck, or for demoing without a network dependency.
+
+### Model choice (tested and verified working)
+
+| Purpose | Model | Notes |
+|---|---|---|
+| LLM (extraction, blurbs) | `qwen2.5-7b-instruct-1m` (Q4_K_M) | Non-reasoning instruct model. Reliable structured JSON output — see gotcha #1 below for why that matters more than raw model size. |
+| Embeddings | `text-embedding-nomic-embed-text-v1.5` | **Not** `jina-embeddings-v3` — see gotcha #2. Outputs 768-dim vectors (`EMBEDDING_DIM=768`). |
+
+Load both before starting the pipeline:
+
+```bash
+lms load qwen2.5-7b-instruct-1m --gpu max
+lms load text-embedding-nomic-embed-text-v1.5
+```
+
+`.env` (see `infra/.env.example` for the full block):
+
+```bash
+LLM_PROVIDER=lmstudio
+LLM_BASE_URL=http://localhost:1234/v1
+LLM_MODEL=qwen2.5-7b-instruct-1m
+LLM_STRUCTURED_OUTPUT_MODE=json_schema
+LLM_API_KEY=lm-studio
+
+EMBEDDING_PROVIDER=openai
+EMBEDDING_BASE_URL=http://localhost:1234/v1
+EMBEDDING_MODEL=text-embedding-nomic-embed-text-v1.5
+EMBEDDING_API_KEY=lm-studio
+EMBEDDING_DIM=768
+```
+
+### Gotcha #1 — reasoning/"thinking" models silently break extraction
+
+Some local models (e.g. LFM2.5) emit a hidden chain-of-thought into a `reasoning_content`
+field before ever writing to `content`. A modest `max_tokens` budget gets consumed
+entirely by that reasoning pass, so extraction calls come back with an empty `content` and
+`finish_reason == "length"` even though the model is "working correctly." Use a
+non-reasoning instruct model (like `qwen2.5-7b-instruct-1m`) to avoid this class of bug
+outright rather than trying to out-budget it.
+
+### Gotcha #2 — not every "embedding" GGUF is usable via `/v1/embeddings`
+
+Two independently-converted `jina-embeddings-v3` GGUFs (from `second-state` and `gaianet`)
+both get classified by LM Studio's current runtime as `LLM` rather than `EMBEDDING`
+(confirmed via `lms ls`) — the `jina-bert-v3` architecture isn't recognized as
+embedding-capable by this runtime. `/v1/embeddings` returns `"No models loaded"` for
+either one specifically, regardless of whether the model is loaded, while working cleanly
+against a properly-classified embedding model. `text-embedding-nomic-embed-text-v1.5` is
+correctly classified and verified working end-to-end. If you need Jina v3 specifically,
+this needs a different serving stack (e.g. a dedicated embeddings server), not LM Studio.
+
+### Local-model-adapted retry behavior (`src/knowledge_engine/llm_client.py`)
+
+graphiti-core's default retry (`OpenAIGenericClient`) resends a failed call identically
+after a backoff — correct for a remote API where failures are usually transient, wrong for
+a local model at `temperature=0`, where a truncated/malformed response tends to reproduce
+identically on retry. `LocalOpenAIGenericClient` caps `max_tokens` (6144, well below
+graphiti's 16384 default — our schemas never legitimately need that much) and retries with
+a corrective instruction instead of the identical prompt. This is applied automatically for
+any local/`lmstudio` provider in `config.py::build_llm_client()`; remote providers are
+unaffected. Measured impact: a real runaway-generation outlier that took 442s under the
+default retry completed in 33s with this fix.
+
+### Known performance characteristics, not bugs
+
+Expect roughly **20-30s per episode** during ingestion on modest local hardware (measured:
+median 25.6s/episode, RTX 4070 8GB laptop GPU, 109-episode real document). Each episode
+triggers several sequential LLM calls (node extraction → per-typed-entity attribute
+filling → summarization → edge extraction → dedup/resolution), and a single consumer GPU
+serving one model can't match a hosted API's per-call latency. Tried batching episodes via
+`add_episode_bulk()` for real parallelism — reverted (see the comment above the submission
+loop in `pipeline.py`): ~16% faster, not worth `asyncio.gather`'s default
+`return_exceptions=False` behavior discarding a whole batch's completed work when one
+episode in it fails.
+
+Episode submission is deliberately **sequential**, not parallel, for the same reason.
 
 ---
 
@@ -129,6 +215,15 @@ the equivalent tool surface directly on `graphiti-core`; see
 filter — it is a distinct FalkorDB graph, and `group_ids=None` searches only one of them.
 Anything querying the graph directly must account for this; `mcp/handlers.py` already does.
 Details in the spike results.
+
+**`graphiti_core.Graphiti` has no `get_episodes` method.** It has `retrieve_episodes`,
+whose `source` parameter is an `EpisodeType` enum (`text`/`message`/`json`), not a document
+identifier, and there is no built-in "all episodes for this document" query at all. Code
+that does `hasattr(client, "get_episodes")` before calling it will silently skip the branch
+forever — this is exactly what happened to this project's cross-process ingestion
+idempotency check, so it only ever worked within one process's in-memory cache. Fixed in
+`ingestion/pipeline.py::_is_already_ingested()` by querying FalkorDB directly via
+`EpisodicNode.get_by_group_ids()` and decoding each episode's provenance.
 
 ---
 

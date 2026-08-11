@@ -61,7 +61,15 @@ async def test_add_document_idempotency(tmp_path):
 @pytest.mark.asyncio
 async def test_add_document_submits_to_graphiti_mock(tmp_path):
     test_file = tmp_path / "test_mock.md"
-    test_file.write_text("# Mock Document\n\nTest content for graphiti mock submission.")
+    # Body text must clear should_skip_extraction's thresholds (min_chars=50,
+    # min_words=8) or the paragraph segment is intentionally excluded from
+    # graph submission -- same filter that skips headings/furniture in
+    # production, not something this test should route around.
+    test_file.write_text(
+        "# Mock Document\n\n"
+        "This paragraph exists specifically to test graphiti mock submission "
+        "and is long enough to clear the extraction thresholds."
+    )
 
     mock_client = MagicMock()
     mock_client.add_episode = AsyncMock()
@@ -76,7 +84,8 @@ async def test_add_document_submits_to_graphiti_mock(tmp_path):
     )
 
     assert len(episodes) > 0
-    assert mock_client.add_episode.call_count == len(episodes)
+    graph_episode_count = sum(1 for ep in episodes if ep.segment_type != "heading")
+    assert mock_client.add_episode.call_count == graph_episode_count
     
     call_kwargs = mock_client.add_episode.call_args.kwargs
     assert call_kwargs["group_id"] == "UK"

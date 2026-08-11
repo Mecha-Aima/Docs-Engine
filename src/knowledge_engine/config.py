@@ -36,6 +36,7 @@ import os
 from contextlib import suppress
 from functools import lru_cache
 from typing import Annotated, Any, Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -51,7 +52,20 @@ OPENAI_COMPATIBLE_BASE_URLS: dict[str, str] = {
     "nvidia_nim": "https://integrate.api.nvidia.com/v1",
     "deepseek": "https://api.deepseek.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "lmstudio": "http://localhost:1234/v1",
 }
+
+LOCAL_OPENAI_COMPATIBLE_PROVIDERS = {"lmstudio"}
+
+
+def _is_local_base_url(base_url: str | None) -> bool:
+    """Return True when the OpenAI-compatible endpoint points at localhost."""
+    if not base_url:
+        return False
+
+    parsed = urlparse(base_url)
+    hostname = (parsed.hostname or "").lower()
+    return hostname in {"localhost", "127.0.0.1", "::1"}
 
 GraphBackend = Literal["falkordb", "neo4j"]
 
@@ -99,13 +113,8 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-3.6-flash"
     llm_api_key: str = ""
     llm_base_url: str | None = None
-    llm_batch_mode: bool = True
+    llm_temperature: float = 0.0
 
-    # Secondary provider used by the ingestion track's blurb generator when
-    # the primary rate-limits (DOC-9). See `get_fallback_llm_client`.
-    fallback_api_key: str = ""
-    fallback_base_url: str = "https://integrate.api.nvidia.com/v1"
-    fallback_llm_model: str = "meta/llama-3.3-70b-instruct"
     # How structured extraction output is requested from OpenAI-compatible
     # passthrough providers (OpenRouter, NVIDIA NIM, DeepSeek). None = choose
     # automatically; see `build_llm_client`. Ignored by the native
@@ -309,6 +318,10 @@ def build_llm_client(settings: Settings | None = None) -> Any:
     """
     settings = settings or get_settings()
     provider = settings.llm_provider.lower()
+    base_url = settings.llm_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
+    use_local_generic_client = provider in LOCAL_OPENAI_COMPATIBLE_PROVIDERS or _is_local_base_url(
+        settings.llm_base_url
+    )
 
     from graphiti_core.llm_client.config import LLMConfig
 
@@ -316,7 +329,11 @@ def build_llm_client(settings: Settings | None = None) -> Any:
         from graphiti_core.llm_client.anthropic_client import AnthropicClient
 
         return AnthropicClient(
-            config=LLMConfig(api_key=settings.resolved_llm_api_key, model=settings.llm_model)
+            config=LLMConfig(
+                api_key=settings.resolved_llm_api_key, 
+                model=settings.llm_model,
+                temperature=settings.llm_temperature,
+            )
         )
 
     if provider == "gemini":
@@ -327,7 +344,11 @@ def build_llm_client(settings: Settings | None = None) -> Any:
         gemini_module.DEFAULT_MODEL = settings.llm_model
 
         client = GeminiClient(
-            config=LLMConfig(api_key=settings.resolved_llm_api_key, model=settings.llm_model)
+            config=LLMConfig(
+                api_key=settings.resolved_llm_api_key, 
+                model=settings.llm_model,
+                temperature=settings.llm_temperature,
+            )
         )
         client.small_model = settings.llm_model
         return client
@@ -335,9 +356,15 @@ def build_llm_client(settings: Settings | None = None) -> Any:
     if provider == "groq":
         from graphiti_core.llm_client.groq_client import GroqClient
 
-        return GroqClient(config=LLMConfig(api_key=settings.resolved_llm_api_key, model=settings.llm_model))
+        return GroqClient(
+            config=LLMConfig(
+                api_key=settings.resolved_llm_api_key, 
+                model=settings.llm_model,
+                temperature=settings.llm_temperature,
+            )
+        )
 
-    if provider == "openai":
+    if provider == "openai" and not use_local_generic_client and settings.llm_structured_output_mode != "json_object":
         from graphiti_core.llm_client.openai_client import OpenAIClient
 
         return OpenAIClient(
@@ -345,13 +372,13 @@ def build_llm_client(settings: Settings | None = None) -> Any:
                 api_key=settings.resolved_llm_api_key,
                 model=settings.llm_model,
                 base_url=settings.llm_base_url,
+                temperature=settings.llm_temperature,
             )
         )
 
-    # openrouter / nvidia_nim / deepseek / anything else OpenAI-compatible.
+    # openrouter / nvidia_nim / deepseek / LM Studio / anything else OpenAI-compatible.
     from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
 
-    base_url = settings.llm_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
     if base_url is None:
         raise ValueError(
             f"LLM_PROVIDER={settings.llm_provider!r} is not a known provider and no "
@@ -386,19 +413,40 @@ def build_llm_client(settings: Settings | None = None) -> Any:
     # non-OpenAI model, or the direct `openai` provider (which takes the
     # OpenAIClient path above and generates a proper strict schema).
     #
-    # Direct DeepSeek does not implement `json_schema` at all, so it gets
-    # `json_object`. LLM_STRUCTURED_OUTPUT_MODE overrides either choice.
-    structured_output_mode: Literal["json_schema", "json_object"] = (
-        settings.llm_structured_output_mode
-        or ("json_object" if provider == "deepseek" else "json_schema")
+    # Local LM Studio models support `json_schema` on `/v1/chat/completions`
+    # and reject `json_object` with `response_format.type must be json_schema
+    # or text`. We therefore pin local LM Studio endpoints to `json_schema`
+    # even if the environment is misconfigured. Direct DeepSeek still uses
+    # `json_object` because it does not implement `json_schema` at all.
+    # LLM_STRUCTURED_OUTPUT_MODE overrides the non-local choice.
+    llm_config = LLMConfig(
+        api_key=settings.resolved_llm_api_key,
+        model=settings.llm_model,
+        base_url=base_url,
+        temperature=settings.llm_temperature,
+    )
+
+    if use_local_generic_client:
+        # Local models are called at temperature=0 (deterministic decoding), so
+        # OpenAIGenericClient's default retry -- resend the identical request
+        # after a backoff -- is a poor fit: a truncated/malformed response from
+        # a runaway generation tends to reproduce the same way on retry, so the
+        # backoff mostly burns wall-clock time instead of fixing anything.
+        # LocalOpenAIGenericClient caps max_tokens and retries with a corrective
+        # instruction instead. See llm_client.py for the full rationale.
+        from knowledge_engine.llm_client import build_local_openai_generic_client
+
+        structured_output_mode = "json_schema"
+        return build_local_openai_generic_client(
+            config=llm_config, structured_output_mode=structured_output_mode
+        )
+
+    structured_output_mode = settings.llm_structured_output_mode or (
+        "json_object" if provider == "deepseek" else "json_schema"
     )
 
     return OpenAIGenericClient(
-        config=LLMConfig(
-            api_key=settings.resolved_llm_api_key,
-            model=settings.llm_model,
-            base_url=base_url,
-        ),
+        config=llm_config,
         structured_output_mode=structured_output_mode,
     )
 
@@ -475,13 +523,27 @@ def build_cross_encoder(settings: Settings | None = None) -> Any:
     """
     settings = settings or get_settings()
     provider = settings.llm_provider.lower()
+    base_url = settings.llm_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
+    use_local_generic_client = provider in LOCAL_OPENAI_COMPATIBLE_PROVIDERS or _is_local_base_url(
+        settings.llm_base_url
+    )
 
     if provider == "gemini":
         from graphiti_core.cross_encoder.gemini_reranker_client import GeminiRerankerClient
         from graphiti_core.llm_client.config import LLMConfig
 
         return GeminiRerankerClient(
-            config=LLMConfig(api_key=settings.llm_api_key, model=settings.llm_model)
+            config=LLMConfig(
+                api_key=settings.llm_api_key, 
+                model=settings.llm_model,
+                temperature=settings.llm_temperature,
+            )
+        )
+
+    if use_local_generic_client:
+        return UnavailableCrossEncoder(
+            "Local OpenAI-compatible providers do not reliably support the logprobs-based "
+            "reranker Graphiti uses for cross-encoder search."
         )
 
     if not settings.llm_api_key:
@@ -489,7 +551,6 @@ def build_cross_encoder(settings: Settings | None = None) -> Any:
             "No LLM_API_KEY is configured, so no reranker could be built."
         )
 
-    base_url = settings.llm_base_url or OPENAI_COMPATIBLE_BASE_URLS.get(provider)
     if provider not in {"openai", *OPENAI_COMPATIBLE_BASE_URLS} and base_url is None:
         # Anthropic and Groq have no logprobs-capable OpenAI-compatible
         # endpoint for this reranker, and graphiti ships no client for them.
@@ -506,6 +567,7 @@ def build_cross_encoder(settings: Settings | None = None) -> Any:
             api_key=settings.llm_api_key,
             model=settings.llm_model,
             base_url=base_url,
+            temperature=settings.llm_temperature,
         )
     )
 
@@ -598,35 +660,5 @@ def get_llm_client() -> Any:
     return openai.AsyncOpenAI(
         api_key=settings.resolved_llm_api_key or "missing-api-key",
         base_url=base_url,
-    )
-
-
-@lru_cache(maxsize=1)
-def get_fallback_llm_client() -> Any:
-    """
-    Return the secondary LLM client used when the primary rate-limits.
-
-    Required by `ingestion/blurbs/blurb_generator.py` (DOC-9), which retries a
-    failed blurb call against a different provider rather than dropping the
-    blurb — a chunk that reaches the graph without one extracts measurably
-    worse (implementation plan §3.3).
-
-    Defaults to NVIDIA NIM via FALLBACK_API_KEY. It deliberately does not fall
-    back to the primary client: a fallback that shares the primary's quota is
-    not a fallback. If FALLBACK_API_KEY is unset the client still constructs
-    and fails at call time, so the caller's own error handling decides what to
-    do rather than the process failing at startup.
-    """
-    import openai
-
-    settings = get_settings()
-    if not settings.fallback_api_key:
-        logger.info(
-            "FALLBACK_API_KEY is not set; blurb generation has no second provider to "
-            "retry against if the primary rate-limits."
-        )
-    return openai.AsyncOpenAI(
-        api_key=settings.fallback_api_key or "missing-fallback-api-key",
-        base_url=settings.fallback_base_url,
     )
 

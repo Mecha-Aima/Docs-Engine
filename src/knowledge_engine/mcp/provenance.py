@@ -129,7 +129,7 @@ class Provenance(BaseModel):
             parts.append(pages)
         if self.document_date is not None:
             parts.append(self.document_date.date().isoformat())
-        return " · ".join(parts)
+        return " | ".join(parts)
 
 
 def encode_provenance(provenance: Provenance) -> str:
