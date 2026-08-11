@@ -30,7 +30,7 @@ from knowledge_engine.ingestion.manifest import (
     scan_and_generate_manifest,
 )
 from knowledge_engine.ingestion.metadata import Episode, build_episodes
-from knowledge_engine.ingestion.parsing.parser import DoclingParser
+from knowledge_engine.ingestion.parsing.parser import DoclingParser, is_pdf_scanned_image
 from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter, should_skip_extraction
 
 logger = logging.getLogger(__name__)
@@ -136,7 +136,12 @@ async def add_document(
     # 1. Parse document using layout-aware Docling parser
     print(f"[Ingestion] Parsing document: {path.name}", flush=True)
     logger.info(f"[Ingestion] Parsing document: {path.name}")
-    parser = DoclingParser(ocr_enabled=False)
+    
+    needs_vlm = is_pdf_scanned_image(path)
+    if needs_vlm:
+        logger.info(f"[Ingestion] '{path.name}' detected as heavy scanned image. Enabling VLM OCR...")
+        
+    parser = DoclingParser(ocr_enabled=needs_vlm)
     conversion_result = parser.parse(path)
     docling_doc = conversion_result.document
 
