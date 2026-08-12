@@ -1,0 +1,14 @@
+You are helping build a knowledge graph.
+
+Document title:
+{{DOCUMENT_TITLE}}
+
+Current section heading:
+{{SECTION_HEADING}}
+
+Chunk:
+{{CHUNK_TEXT}}
+
+Write a concise 1-2 sentence contextual blurb that explains what this chunk is about in this document.
+Keep it plain English.
+Return only the blurb text.

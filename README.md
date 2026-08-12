@@ -73,6 +73,8 @@ cp infra/.env.example .env
 # Edit .env with your LLM API key and graph DB settings
 ```
 
+For LM Studio, set `LLM_PROVIDER=lmstudio` and `LLM_STRUCTURED_OUTPUT_MODE=json_schema` so Graphiti asks the local OpenAI-compatible endpoint for schema-enforced JSON, which is the mode LM Studio accepts. See "Running Fully Local (LM Studio)" below for the full local-model setup — which models to load, and two non-obvious gotchas that cost real debugging time.
+
 ### 3. Start the graph database
 
 ```bash
@@ -84,6 +86,90 @@ docker compose -f infra/docker-compose.yml up -d falkordb
 ```bash
 uv run pytest tests/ -v
 ```
+
+---
+
+## Running Fully Local (LM Studio)
+
+The pipeline can run entirely offline against [LM Studio](https://lmstudio.ai/)'s local
+OpenAI-compatible server instead of a paid API — useful once cloud rate limits become the
+bottleneck, or for demoing without a network dependency.
+
+### Model choice (tested and verified working)
+
+| Purpose | Model | Notes |
+|---|---|---|
+| LLM (extraction, blurbs) | `qwen2.5-7b-instruct-1m` (Q4_K_M) | Non-reasoning instruct model. Reliable structured JSON output — see gotcha #1 below for why that matters more than raw model size. |
+| Embeddings | `text-embedding-nomic-embed-text-v1.5` | **Not** `jina-embeddings-v3` — see gotcha #2. Outputs 768-dim vectors (`EMBEDDING_DIM=768`). |
+
+Load both before starting the pipeline:
+
+```bash
+lms load qwen2.5-7b-instruct-1m --gpu max
+lms load text-embedding-nomic-embed-text-v1.5
+```
+
+`.env` (see `infra/.env.example` for the full block):
+
+```bash
+LLM_PROVIDER=lmstudio
+LLM_BASE_URL=http://localhost:1234/v1
+LLM_MODEL=qwen2.5-7b-instruct-1m
+LLM_STRUCTURED_OUTPUT_MODE=json_schema
+LLM_API_KEY=lm-studio
+
+EMBEDDING_PROVIDER=openai
+EMBEDDING_BASE_URL=http://localhost:1234/v1
+EMBEDDING_MODEL=text-embedding-nomic-embed-text-v1.5
+EMBEDDING_API_KEY=lm-studio
+EMBEDDING_DIM=768
+```
+
+### Gotcha #1 — reasoning/"thinking" models silently break extraction
+
+Some local models (e.g. LFM2.5) emit a hidden chain-of-thought into a `reasoning_content`
+field before ever writing to `content`. A modest `max_tokens` budget gets consumed
+entirely by that reasoning pass, so extraction calls come back with an empty `content` and
+`finish_reason == "length"` even though the model is "working correctly." Use a
+non-reasoning instruct model (like `qwen2.5-7b-instruct-1m`) to avoid this class of bug
+outright rather than trying to out-budget it.
+
+### Gotcha #2 — not every "embedding" GGUF is usable via `/v1/embeddings`
+
+Two independently-converted `jina-embeddings-v3` GGUFs (from `second-state` and `gaianet`)
+both get classified by LM Studio's current runtime as `LLM` rather than `EMBEDDING`
+(confirmed via `lms ls`) — the `jina-bert-v3` architecture isn't recognized as
+embedding-capable by this runtime. `/v1/embeddings` returns `"No models loaded"` for
+either one specifically, regardless of whether the model is loaded, while working cleanly
+against a properly-classified embedding model. `text-embedding-nomic-embed-text-v1.5` is
+correctly classified and verified working end-to-end. If you need Jina v3 specifically,
+this needs a different serving stack (e.g. a dedicated embeddings server), not LM Studio.
+
+### Local-model-adapted retry behavior (`src/knowledge_engine/llm_client.py`)
+
+graphiti-core's default retry (`OpenAIGenericClient`) resends a failed call identically
+after a backoff — correct for a remote API where failures are usually transient, wrong for
+a local model at `temperature=0`, where a truncated/malformed response tends to reproduce
+identically on retry. `LocalOpenAIGenericClient` caps `max_tokens` (6144, well below
+graphiti's 16384 default — our schemas never legitimately need that much) and retries with
+a corrective instruction instead of the identical prompt. This is applied automatically for
+any local/`lmstudio` provider in `config.py::build_llm_client()`; remote providers are
+unaffected. Measured impact: a real runaway-generation outlier that took 442s under the
+default retry completed in 33s with this fix.
+
+### Known performance characteristics, not bugs
+
+Expect roughly **20-30s per episode** during ingestion on modest local hardware (measured:
+median 25.6s/episode, RTX 4070 8GB laptop GPU, 109-episode real document). Each episode
+triggers several sequential LLM calls (node extraction → per-typed-entity attribute
+filling → summarization → edge extraction → dedup/resolution), and a single consumer GPU
+serving one model can't match a hosted API's per-call latency. Tried batching episodes via
+`add_episode_bulk()` for real parallelism — reverted (see the comment above the submission
+loop in `pipeline.py`): ~16% faster, not worth `asyncio.gather`'s default
+`return_exceptions=False` behavior discarding a whole batch's completed work when one
+episode in it fails.
+
+Episode submission is deliberately **sequential**, not parallel, for the same reason.
 
 ---
 
@@ -109,21 +195,65 @@ Coordinate changes there — it is the highest merge-conflict risk in the whole 
 
 **`graphiti-core[falkordb]` + `neo4j`:** Installing both is safe — no version conflict. The `neo4j` driver is a hard dep of `graphiti-core` base regardless of which backend you use; `falkordb` uses a different socket protocol.
 
-**`redis` version:** `falkordb>=1.6.1` requires `redis>=7.1.0`. The old `redis<6.0` constraint was from an older embedded-mode driver and no longer applies to the client-mode setup we use. `redis 8.x` works fine.
+**`redis` version:** must be `>=8.0.0,<8.1.0`. The upper bound is load-bearing, not
+caution: `redis 8.1.0` and `falkordb 1.6.2` cannot open a connection at all
+(`TypeError: Redis.__init__() got an unexpected keyword argument 'himport_registry'`).
+Found during the Phase 0 spike — see [`eval/extraction_spike/spike_results.md`](eval/extraction_spike/spike_results.md)
+for the diagnosis.
 
 **Security:** Use `graphiti-core>=0.28.2`. Earlier versions have CVE-2026-32247 (Cypher injection vulnerability).
 
 **Docker + FalkorDB:** The official `zepai/graphiti-mcp` Docker image defaults to Neo4j and has known instability with FalkorDB env vars (open GitHub issues as of mid-2026). Run Graphiti as a local Python process (`uv run python -m knowledge_engine.mcp.server`) pointing at a standalone FalkorDB Docker container instead of using the official Graphiti image.
 
+**Graphiti's MCP server is not importable.** It is not in the `graphiti-core` PyPI package
+— it ships as a standalone app in their GitHub repo. `knowledge_engine.mcp.server` builds
+the equivalent tool surface directly on `graphiti-core`; see
+[`docs/mcp-tool-contract.md`](docs/mcp-tool-contract.md) §"Not implemented" and
+`mcp/server.py` for why.
+
+**Regions are separate graphs on FalkorDB.** A Graphiti `group_id` is not a property
+filter — it is a distinct FalkorDB graph, and `group_ids=None` searches only one of them.
+Anything querying the graph directly must account for this; `mcp/handlers.py` already does.
+Details in the spike results.
+
+**`graphiti_core.Graphiti` has no `get_episodes` method.** It has `retrieve_episodes`,
+whose `source` parameter is an `EpisodeType` enum (`text`/`message`/`json`), not a document
+identifier, and there is no built-in "all episodes for this document" query at all. Code
+that does `hasattr(client, "get_episodes")` before calling it will silently skip the branch
+forever — this is exactly what happened to this project's cross-process ingestion
+idempotency check, so it only ever worked within one process's in-memory cache. Fixed in
+`ingestion/pipeline.py::_is_already_ingested()` by querying FalkorDB directly via
+`EpisodicNode.get_by_group_ids()` and decoding each episode's provenance.
+
 ---
 
-## Phase 0 — Do This First
+## Phase 0 — Done (read the results before building on the graph)
 
-Before building any ingestion pipeline, complete the Phase 0 spike in `eval/extraction_spike/`.
-See that folder's `README.md` for instructions. The spike validates:
+The Phase 0 spike has been run. **Verdict: proceed with Graphiti**, with four corrections
+to the implementation plan's assumptions — two of which would otherwise have produced
+silently wrong answers rather than errors.
 
-1. FalkorDB + Graphiti connect and exchange data correctly
-2. `group_id` (region) querying works as documented
-3. A GL→AGL temporal contradiction triggers correct supersession
+Read [`eval/extraction_spike/spike_results.md`](eval/extraction_spike/spike_results.md)
+before writing code against the graph. Re-run it any time:
 
-**Do not skip this.** If something in Graphiti's behaviour doesn't hold on real data, it is far better to discover it before the full pipeline is built.
+```bash
+docker compose -f infra/docker-compose.yml up -d falkordb
+
+uv run python eval/extraction_spike/spike.py --mode offline --clear   # no API key, no cost
+uv run python eval/extraction_spike/spike.py --mode live --clear      # real extraction
+```
+
+Offline mode currently passes 18/18 checks. Extraction quality and Graphiti's *automatic*
+temporal invalidation still need one live run with an `LLM_API_KEY` — see "What is still
+open" in the results.
+
+## MCP Server
+
+```bash
+uv run python -m knowledge_engine.mcp.server        # stdio
+```
+
+Seven tools: `search_facts`, `search_entities`, `get_entity`, `list_episodes`,
+`add_episode`, `delete_episode`, `graph_status`. Every fact comes back with its source
+document, region, and lifecycle stage. Full contract in
+[`docs/mcp-tool-contract.md`](docs/mcp-tool-contract.md).

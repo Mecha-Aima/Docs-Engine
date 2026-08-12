@@ -133,7 +133,9 @@ Proposed starting edge types:
 
 **How domain-specific and lifecycle detail gets captured without expanding the schema:**
 
-- **Lifecycle stage (GL/AGL or equivalent)** becomes a `lifecycle_stage` property on `Document` and `Event` nodes, rather than separate node types. The same mechanism then also works for a software company's "draft policy vs. final policy" or "release vs. hotfix" distinction, without any schema change.
+- **Optional, Extensible Source Context (`source_context`)**: Lifecycle classification (GL/AGL or equivalent) is optional and source-scoped via `source_context: dict[str, str]` (or legacy `lifecycle_stage`), stored on episode/fact provenance rather than on canonical entity nodes. Generic documents, specs, policies, or research papers without GL/AGL states can be ingested with `lifecycle_stage=None`.
+- **Entity Identity Scoping**: Canonical entities (`Product`, `Capability`, `Organization`) maintain stable semantic identity and do not become inherently GL/AGL merely because a source document carries that context.
+- **Temporal Validity vs. Lifecycle**: Graphiti's temporal validity (`valid_at`/`invalid_at`) measures when a fact is active/valid in time, which is strictly distinct from domain/business lifecycle classification labels.
 - **Region** stays represented purely as a Graphiti `group_id` (Section 5.3), never as a node type, so expanding into a new market never requires a redesign.
 - **Domain-specific sub-classification** — e.g., distinguishing a safety-related capability from a financial-calculation capability — is handled with a `subtype` string property on `Capability` and `Product` (for example `subtype: "safety_feature"` vs. `subtype: "financial_module"`), rather than creating a new node type per domain. This lets the extraction step surface real domain nuance while the core schema stays fixed across every vertical the engine is ever pointed at.
 

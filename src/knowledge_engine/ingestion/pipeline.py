@@ -4,111 +4,399 @@ ingestion/pipeline.py  —  DOC-11, DOC-12
 The top-level ingestion orchestrator: wires parsing → segmentation →
 blurb generation → metadata tagging → Graphiti episode submission into
 one callable entry point.
-
-The public API is a single function: add_episode(). Everything else in
-this folder is implementation detail that pipeline.py composes.
-
-Owner: teammate assigned to DOC-11 and DOC-12.
-Epic:  Ingestion (DOC-7 through DOC-13)
-
-What belongs here
------------------
-- add_episode(file_path, region, lifecycle_stage, graphiti_client)
-    orchestrates all ingestion steps for one document and submits every
-    resulting segment as a Graphiti episode
-- Idempotency guard: check whether a source_document_id has already been
-  ingested (query Graphiti's episode store by source ID); skip or update
-  rather than duplicating (DOC-12)
-- Async / batch support: all LLM calls (blurbs) and Graphiti add_episode()
-  calls should be awaitable; use asyncio.gather() where steps are independent
-  across segments
-- Error handling: a parsing failure on one document must not abort the
-  entire batch run; log and continue; emit structured failure records
-- Progress logging: emit structured log lines (JSON) so an operator can
-  tail ingestion without reading Python tracebacks
-
-What does NOT belong here
---------------------------
-- Any Docling API surface   → parsing/
-- Any chunking decisions    → segmentation/
-- Blurb prompt engineering  → blurbs/
-- Metadata field logic      → metadata.py
-- Graph schema decisions    → graph/
-
-Graphiti add_episode() signature reference
-------------------------------------------
-    await graphiti.add_episode(
-        name=str,               # human-readable episode label
-        episode_body=str,       # blurb + segment text concatenated
-        source=EpisodeType.text,
-        source_description=str, # short description shown in graph UI
-        group_id=str,           # ← encode REGION here (e.g. "AU", "MY")
-        reference_time=datetime,
-        entity_types=dict,      # ← pass your EntityConfig from graph/schema/
-        # Additional metadata goes into episode properties; check Graphiti
-        # docs for the correct kwarg name in your installed version.
-    )
-
-Key references
---------------
-- Graphiti add_episode docs: https://help.getzep.com/graphiti
-- Implementation plan §4, §8.2
-- DOC-11, DOC-12 acceptance criteria
 """
 
-from pathlib import Path
+from __future__ import annotations
 
-# ---------------------------------------------------------------------------
-# TODO (DOC-11): Implement add_document()  ← top-level entry point
-# ---------------------------------------------------------------------------
-# This function should be importable by any CLI, scheduler, or test:
-#
-#   from knowledge_engine.ingestion.pipeline import add_document
-#   await add_document(path=Path("specs/AU_GL_sensor.pdf"),
-#                      region="AU",
-#                      lifecycle_stage="GL",
-#                      graphiti_client=client)
-#
-# Internally it should call, in order:
-#   1. parsing.parse_document(path)         → DoclingResult
-#   2. segmentation.segment(result)         → list[Segment]
-#   3. blurbs.generate_blurbs(segments)     → list[BlurbedSegment]
-#   4. metadata.build_metadata_tag(...)     → MetadataTag per segment
-#   5. graphiti_client.add_episode(...)     for each BlurbedSegment
-# ---------------------------------------------------------------------------
+import asyncio
+import logging
+import sys
+import time
+import traceback
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from knowledge_engine.config import get_graphiti_client, get_settings
+from knowledge_engine.graph.schema import (
+    get_edge_type_map,
+    get_edge_types,
+    get_entity_types,
+)
+from knowledge_engine.ingestion.blurbs.blurb_generator import (
+    BlurbGenerator,
+    generate_blurbs_for_document,
+)
+from knowledge_engine.ingestion.manifest import (
+    calculate_sha256,
+    infer_metadata_from_path,
+    scan_and_generate_manifest,
+)
+from knowledge_engine.ingestion.metadata import Episode, build_episodes
+from knowledge_engine.ingestion.parsing.parser import DoclingParser, is_pdf_scanned_image
+from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter, should_skip_extraction
+
+logger = logging.getLogger(__name__)
+
+# Cache of ingested document SHA256 hashes to prevent redundant processing (DOC-12)
+_INGESTED_HASH_CACHE: set[str] = set()
+
+# Cache schema lookups (DOC-OPT-INGEST)
+_ENTITY_TYPES_CACHE = None
+_EDGE_TYPES_CACHE = None
+_EDGE_TYPE_MAP_CACHE = None
+
+
+def _print_full_error(prefix: str, exc: BaseException) -> None:
+    """Print a complete error message to stderr for prompt debugging."""
+    print(f"{prefix}: {exc}", file=sys.stderr, flush=True)
+    print(traceback.format_exc(), file=sys.stderr, flush=True)
+
+def _get_cached_entity_types():
+    global _ENTITY_TYPES_CACHE
+    if _ENTITY_TYPES_CACHE is None:
+        _ENTITY_TYPES_CACHE = get_entity_types()
+    return _ENTITY_TYPES_CACHE
+
+def _get_cached_edge_types():
+    global _EDGE_TYPES_CACHE
+    if _EDGE_TYPES_CACHE is None:
+        _EDGE_TYPES_CACHE = get_edge_types()
+    return _EDGE_TYPES_CACHE
+
+def _get_cached_edge_type_map():
+    global _EDGE_TYPE_MAP_CACHE
+    if _EDGE_TYPE_MAP_CACHE is None:
+        _EDGE_TYPE_MAP_CACHE = get_edge_type_map()
+    return _EDGE_TYPE_MAP_CACHE
+
+
+def _get_episode_type() -> Any:
+    """Helper to safely import EpisodeType from graphiti_core."""
+    try:
+        from graphiti_core.nodes import EpisodeType
+        return EpisodeType.text
+    except Exception:
+        return "text"
+
+
+async def _is_already_ingested(
+    source_document_id: str,
+    file_hash: str,
+    graphiti_client: Any = None,
+    force: bool = False,
+    region: str | None = None,
+) -> bool:
+    """
+    Check whether a document (by ID or SHA256 hash) has already been ingested. (DOC-12)
+
+    The cross-process check queries FalkorDB directly for episodes whose
+    provenance decodes to this source_document_id. An earlier version called
+    `graphiti_client.get_episodes(source=...)`, which doesn't exist on
+    `graphiti_core.Graphiti` (it has `retrieve_episodes`, whose `source`
+    parameter is an `EpisodeType` enum, not a document identifier, and which
+    has no built-in "all episodes for this document" query at all) --
+    `hasattr` silently swallowed that, so this branch never actually ran and
+    idempotency only ever worked within one process's `_INGESTED_HASH_CACHE`.
+    A fresh process (new MCP server subprocess, a rerun script) would
+    silently re-ingest an already-ingested document from scratch.
+    """
+    if force:
+        return False
+
+    if file_hash in _INGESTED_HASH_CACHE:
+        logger.info(f"[Idempotency] Document '{source_document_id}' (hash: {file_hash[:8]}...) already ingested in session cache. Skipping.")
+        return True
+
+    if graphiti_client is not None and region:
+        try:
+            from graphiti_core.nodes import EpisodicNode
+
+            from knowledge_engine.mcp.handlers import _driver_for_region
+            from knowledge_engine.mcp.provenance import decode_provenance
+
+            driver = await _driver_for_region(graphiti_client, region)
+            existing = await EpisodicNode.get_by_group_ids(driver, [region], limit=10_000)
+            match_count = 0
+            for ep in existing:
+                prov = decode_provenance(getattr(ep, "source_description", None))
+                if prov is not None and prov.source_document_id == source_document_id:
+                    match_count += 1
+            if match_count:
+                _INGESTED_HASH_CACHE.add(file_hash)
+                logger.info(f"[Idempotency] Found {match_count} existing episodes for '{source_document_id}' in Graphiti. Skipping.")
+                return True
+        except Exception as e:
+            logger.debug(f"[Idempotency] Episode store query check failed (will proceed with ingestion): {e}")
+
+    return False
 
 
 async def add_document(
-    file_path: Path,
-    region: str,
-    lifecycle_stage: str,
-    # TODO (DOC-11): add graphiti_client: Graphiti parameter once
-    # config.py's get_graphiti_client() is stable
-) -> None:
+    file_path: str | Path,
+    region: str | None = None,
+    lifecycle_stage: str | None = None,
+    source_context: dict[str, str] | None = None,
+    graphiti_client: Any = None,
+    use_llm_blurbs: bool = True,
+    force: bool = False,
+    extra_metadata: dict[str, Any] | None = None,
+) -> list[Episode]:
     """
-    Full ingestion pipeline for a single document.
+    Full ingestion pipeline for a single document. (DOC-11)
 
     Parses, segments, generates blurbs, tags metadata, and submits
     all resulting episodes to Graphiti.
     """
-    # TODO (DOC-11): implement
-    raise NotImplementedError
+    path = Path(file_path).resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"Document file not found: {path}")
+
+    source_doc = path.name
+    base_dir = path.parent
+    inferred = infer_metadata_from_path(path, base_dir)
+
+    final_region = region or inferred.get("region") or "GLOBAL"
+    raw_stage = lifecycle_stage or inferred.get("lifecycle_stage")
+
+    merged_context: dict[str, str] = dict(source_context) if source_context else {}
+    if raw_stage:
+        merged_context["lifecycle_stage"] = str(raw_stage).strip().upper() if str(raw_stage).strip().upper() in ("GL", "AGL") else str(raw_stage).strip()
+
+    final_source_context = merged_context if merged_context else None
+    final_stage = merged_context.get("lifecycle_stage") if merged_context else None
+
+    file_hash = calculate_sha256(path)
+
+    # Check idempotency guard
+    if await _is_already_ingested(
+        source_doc, file_hash, graphiti_client=graphiti_client, force=force, region=final_region
+    ):
+        return []
+
+    # 1. Parse document using layout-aware Docling parser
+    print(f"[Ingestion] Parsing document: {path.name}", flush=True)
+    logger.info(f"[Ingestion] Parsing document: {path.name}")
+    
+    needs_vlm = is_pdf_scanned_image(path)
+    if needs_vlm:
+        logger.info(f"[Ingestion] '{path.name}' detected as heavy scanned image. Enabling VLM OCR...")
+        
+    parser = DoclingParser(ocr_enabled=needs_vlm)
+    conversion_result = parser.parse(path)
+    docling_doc = conversion_result.document
+
+    # 2. Segment document along structural boundaries
+    print(f"[Ingestion] Segmenting layout for: {path.name}", flush=True)
+    logger.info(f"[Ingestion] Segmenting layout for: {path.name}")
+    segmenter = LayoutSegmenter()
+    segments = segmenter.segment(docling_doc, doc_id=path.stem)
+
+    if not segments:
+        print(f"[Ingestion] Warning: No valid segments extracted from: {path.name}", flush=True)
+        logger.warning(f"[Ingestion] No valid segments extracted from: {path.name}")
+        return []
+
+    # 3. Generate contextual blurbs
+    blurbs: dict[str, str] = {}
+    settings = get_settings()
+    if use_llm_blurbs:
+        try:
+            blurb_gen = BlurbGenerator()
+            # Extract full doc text for context
+            full_text = getattr(docling_doc, "export_to_markdown", lambda: "")() or "\n".join(s.text for s in segments)
+            blurbs = await blurb_gen.generate_blurbs(segments, full_text)
+        except Exception as e:
+            logger.exception("[Ingestion] LLM blurb generation failed.")
+            _print_full_error("[Ingestion][ERROR] LLM blurb generation failed", e)
+            raise
+    else:
+        blurbs = generate_blurbs_for_document(segments, doc_title=path.stem)
+
+    # 4. Package metadata & build episodes
+    extra = {**(inferred.get("extra") or {}), **(extra_metadata or {}), "file_hash": file_hash}
+    episodes = build_episodes(
+        segments,
+        source_doc=source_doc,
+        blurbs_by_segment_id=blurbs,
+        region=final_region,
+        gl_agl_stage=final_stage,
+        source_context=final_source_context,
+        extra=extra,
+    )
+
+    # 5. Submit high-value episodes to Graphiti client if provided (DOC-50)
+    min_chars = getattr(settings, "skip_extraction_min_chars", 50)
+    min_words = getattr(settings, "skip_extraction_min_words", 8)
+
+    extractable_segment_ids = {
+        s.segment_id for s in segments if not should_skip_extraction(s, min_chars=min_chars, min_words=min_words)
+    }
+    skipped_count = len(segments) - len(extractable_segment_ids)
+    graph_episodes = [ep for ep in episodes if ep.segment_id in extractable_segment_ids]
+
+    logger.info(
+        f"[Ingestion] Segment breakdown for '{path.name}': {len(graph_episodes)} extractable episodes, "
+        f"{skipped_count} skipped (furniture/headings/micro-fragments)."
+    )
+    print(
+        f"[Ingestion] Segment breakdown: {len(graph_episodes)} extractable episodes, "
+        f"{skipped_count} skipped low-value segments",
+        flush=True,
+    )
+
+    client = graphiti_client
+    if client is None:
+        try:
+            client = get_graphiti_client()
+        except Exception:
+            client = None
+
+    if client is not None:
+        print(f"[Ingestion] Submitting {len(graph_episodes)} episodes to Graphiti (region: {final_region})...", flush=True)
+        logger.info(f"[Ingestion] Submitting {len(graph_episodes)} episodes to Graphiti (region: {final_region})...")
+        entity_types = _get_cached_entity_types()
+        edge_types = _get_cached_edge_types()
+        edge_type_map = _get_cached_edge_type_map()
+        ep_type = _get_episode_type()
+        submission_errors: list[str] = []
+
+        from knowledge_engine.mcp.provenance import Provenance, encode_provenance
+
+        # Deliberately one episode at a time, not batched/parallel. Tried
+        # add_episode_bulk() (batches of 4, matching LM Studio's PARALLEL slot
+        # count) and measured it directly against this document: ~21.6s/episode
+        # vs. ~25.6s/episode sequential -- roughly 16% faster, not the ~4x
+        # hoped for, because the actual bottleneck is the RTX 4070's finite
+        # generation compute, not request queuing/round-trip latency. Running
+        # 4 generations "concurrently" through one GPU mostly just interleaves
+        # them rather than multiplying throughput.
+        #
+        # That marginal gain isn't worth what it costs: add_episode_bulk()
+        # extracts a batch via asyncio.gather() with the library default
+        # return_exceptions=False (graphiti_core/helpers.py, semaphore_gather),
+        # so one episode in a batch exhausting its retries discards the
+        # already-completed work of the other episodes in that same batch, not
+        # just the failed one. Sequential keeps that blast radius at exactly
+        # one episode, which is worth far more than 16% given local models
+        # aren't as failure-free as a hosted API.
+        total_to_submit = len(graph_episodes)
+        for idx, ep in enumerate(graph_episodes, start=1):
+            print(
+                f"[Ingestion] Submitting episode {idx}/{total_to_submit}: {ep.episode_id} "
+                f"(this calls the LLM for entity/edge extraction + dedup, real local models can "
+                f"take several seconds to a minute per episode)...",
+                flush=True,
+            )
+            episode_start = time.monotonic()
+            try:
+                ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
+                ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
+
+                stage_val = ep.metadata.gl_agl_stage
+
+                prov_rec = Provenance(
+                    source_document_id=path.name,
+                    source_filename=path.name,
+                    region=getattr(ep.metadata, "region", None) or final_region,
+                    lifecycle_stage=stage_val,
+                    source_context=ep.metadata.source_context or final_source_context,
+                    section_path=str(getattr(ep.metadata, "section_path", "") or ""),
+                    page_start=getattr(ep.metadata, "page_number", None),
+                    page_end=getattr(ep.metadata, "page_number", None),
+                    content_type=str(getattr(ep, "segment_type", "paragraph") or "paragraph"),
+                )
+
+                await client.add_episode(
+                    name=ep.episode_id,
+                    episode_body=f"{ep.blurb}\n\n{ep.content}".strip(),
+                    source=ep_type,
+                    source_description=encode_provenance(prov_rec),
+                    group_id=ep.metadata.region or final_region,
+                    reference_time=ref_time,
+                    entity_types=entity_types,
+                    edge_types=edge_types,
+                    edge_type_map=edge_type_map,
+                )
+                elapsed = time.monotonic() - episode_start
+                print(
+                    f"[Ingestion] Episode {idx}/{total_to_submit} done in {elapsed:.1f}s: {ep.episode_id}",
+                    flush=True,
+                )
+            except Exception as e:
+                elapsed = time.monotonic() - episode_start
+                error_header = (
+                    f"[Ingestion][ERROR] Failed to submit episode '{ep.episode_id}' "
+                    f"({idx}/{total_to_submit}, after {elapsed:.1f}s)"
+                )
+                logger.exception(error_header)
+                _print_full_error(error_header, e)
+                submission_errors.append(f"{ep.episode_id}: {e}")
+
+        if submission_errors:
+            error_summary = "\n".join(f"- {item}" for item in submission_errors[:10])
+            raise RuntimeError(
+                "One or more Graphiti episode submissions failed. "
+                "See stderr for the full traceback(s).\n"
+                f"{error_summary}"
+            )
+
+    _INGESTED_HASH_CACHE.add(file_hash)
+    print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).", flush=True)
+    logger.info(f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).")
+    return episodes
 
 
-# ---------------------------------------------------------------------------
-# TODO (DOC-12): Implement idempotency check
-# ---------------------------------------------------------------------------
-# Before calling graphiti.add_episode(), check whether an episode with this
-# source_document_id already exists. If it does:
-#   - If the file mtime has not changed: skip silently and log.
-#   - If the file mtime HAS changed: invalidate old episodes and re-ingest.
-# This prevents duplicate nodes in the graph if the pipeline is re-run
-# (which will happen constantly during development).
-# ---------------------------------------------------------------------------
+async def add_corpus(
+    intake_dir: str | Path,
+    graphiti_client: Any = None,
+    use_llm_blurbs: bool = True,
+    concurrency_limit: int = 2,
+) -> dict[str, Any]:
+    """
+    Asynchronously processes and ingests an entire document corpus directory.
+    """
+    manifest = scan_and_generate_manifest(intake_dir)
+    print(f"[Corpus Ingestion] Scanned {len(manifest)} documents from: {intake_dir}", flush=True)
+    logger.info(f"[Corpus Ingestion] Scanned {len(manifest)} documents from: {intake_dir}")
 
+    semaphore = asyncio.Semaphore(concurrency_limit)
 
-async def _is_already_ingested(source_document_id: str) -> bool:
-    """Check Graphiti's episode store for an existing ingestion."""
-    # TODO (DOC-12): implement via graphiti_client.get_episodes_by_group_id()
-    # or similar; check Graphiti's API for the right query method.
-    raise NotImplementedError
+    async def _process_entry(entry):
+        async with semaphore:
+            entry_name = Path(entry.source_path).name
+            try:
+                print(f"[Corpus Ingestion] Processing: {entry_name} (Region: {entry.region}, Stage: {entry.lifecycle_stage})...", flush=True)
+                episodes = await add_document(
+                    file_path=entry.source_path,
+                    region=entry.region,
+                    lifecycle_stage=entry.lifecycle_stage,
+                    graphiti_client=graphiti_client,
+                    use_llm_blurbs=use_llm_blurbs,
+                    extra_metadata=entry.extra,
+                )
+                print(f"[Corpus Ingestion] Done: {entry_name} ({len(episodes)} episodes)", flush=True)
+                return {"path": entry.source_path, "status": "success", "episodes": len(episodes)}
+            except Exception as e:
+                print(f"[Corpus Ingestion] Error on {entry_name}: {e}", flush=True)
+                logger.error(f"[Corpus Ingestion] Failed processing '{entry.source_path}': {e}")
+                return {"path": entry.source_path, "status": "error", "error": str(e), "episodes": 0}
+
+    tasks = [_process_entry(entry) for entry in manifest]
+    res_list = await asyncio.gather(*tasks)
+
+    success_count = sum(1 for r in res_list if r["status"] == "success")
+    failed_count = sum(1 for r in res_list if r["status"] == "error")
+    total_episodes = sum(r["episodes"] for r in res_list)
+
+    summary: dict[str, Any] = {
+        "total_documents": len(manifest),
+        "successful_documents": success_count,
+        "failed_documents": failed_count,
+        "total_episodes": total_episodes,
+        "details": res_list,
+    }
+    print(f"[Corpus Ingestion] Finished corpus intake: {success_count}/{len(manifest)} succeeded ({total_episodes} total episodes).", flush=True)
+    logger.info(f"[Corpus Ingestion] Finished corpus intake: {success_count}/{len(manifest)} succeeded ({total_episodes} total episodes).")
+    return summary
+

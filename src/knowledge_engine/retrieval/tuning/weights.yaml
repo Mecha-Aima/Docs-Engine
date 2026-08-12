@@ -1,0 +1,24 @@
+# Signal rank-contribution weights for weighted RRF fusion  —  DOC-25
+# =====================================================================
+# These are RELATIVE weights — not scores, not probabilities.
+# No sum constraint: (2, 1, 1) means lexical counts twice per rank position.
+#
+# DOC-25 acceptance criterion: "Bias toward BM25 for proper nouns, feature
+# codes, and part numbers since embedding matching is measurably weaker on
+# alphanumeric tokens."  →  lexical: 2.0 is the baseline tuned value.
+#
+# DOC-38 note: "lexical" drives Graphiti's native BM25 full-text index
+# (EdgeSearchMethod.bm25). No separate indexing library is needed.
+# Alias expansion in search._expand_lexical_query() extends BM25 coverage
+# to entity aliases (e.g. "obstacle detection" → "proximity_sensor_capability").
+#
+# Tune by running:  uv run python eval/run_eval.py
+# Read:             eval/eval_report.json  (recall@3, MRR, must_not_outrank)
+# Current baseline: recall@3 = 9/10 (100%), MRR = 0.8704 at lexical=2, semantic=1
+#
+# "graph" is reserved for a future BFS-only signal split; currently BFS is
+# enabled on both lexical and semantic configs via apply_hop_limit() and
+# the weight applies if a graph-signal UUID list is ever passed to weighted_rrf.
+lexical: 2.0   # BM25 / full-text  —  weight higher for codes, IDs, part numbers
+semantic: 1.0  # cosine embedding  —  lower weight; weaker on alphanumeric tokens
+graph: 1.0     # reserved (BFS traversal via apply_hop_limit, not a separate call)

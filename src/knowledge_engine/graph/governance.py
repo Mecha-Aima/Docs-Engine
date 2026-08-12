@@ -53,8 +53,11 @@ Key references
 - DOC-22 acceptance criteria
 """
 
-from dataclasses import dataclass, field
-from datetime import datetime
+import argparse
+import json
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Literal
 
 
@@ -68,25 +71,55 @@ class ProposedType:
     frequency: int = 1
     status: Literal["pending", "approved", "rejected", "aliased"] = "pending"
     reviewer_note: str | None = None
-    proposed_at: datetime = field(default_factory=datetime.utcnow)
+    proposed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class TypeReviewLog:
     """Persistent log of proposed schema types awaiting human review."""
 
-    # TODO (DOC-22): implement with a JSONL backend
-    # Suggested file: Path("eval/governance_log.jsonl")
-    # Make the path configurable via config.py so tests can redirect it.
+    def __init__(self, path: Path | str = "eval/governance_log.jsonl") -> None:
+        self.path = Path(path)
+
+    def _read_all(self) -> list[ProposedType]:
+        if not self.path.exists():
+            return []
+        items: list[ProposedType] = []
+        with self.path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                payload = json.loads(line)
+                payload["proposed_at"] = datetime.fromisoformat(payload["proposed_at"])
+                items.append(ProposedType(**payload))
+        return items
+
+    def _write_all(self, items: list[ProposedType]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("w", encoding="utf-8") as handle:
+            for item in items:
+                payload = asdict(item)
+                payload["proposed_at"] = item.proposed_at.isoformat()
+                handle.write(json.dumps(payload, sort_keys=True) + "\n")
 
     def log_proposed_type(self, proposed_type: ProposedType) -> None:
         """Append a newly observed type candidate to the review log."""
-        # TODO (DOC-22): implement
-        raise NotImplementedError
+        items = self._read_all()
+        for item in items:
+            if (
+                item.type_kind == proposed_type.type_kind
+                and item.proposed_name.casefold() == proposed_type.proposed_name.casefold()
+            ):
+                item.frequency += proposed_type.frequency
+                if proposed_type.example_text and proposed_type.example_text not in item.example_text:
+                    item.example_text = f"{item.example_text}\n---\n{proposed_type.example_text}"
+                self._write_all(items)
+                return
+        items.append(proposed_type)
+        self._write_all(items)
 
     def list_pending(self) -> list[ProposedType]:
         """Return all ProposedTypes with status == 'pending'."""
-        # TODO (DOC-22): implement
-        raise NotImplementedError
+        return [item for item in self._read_all() if item.status == "pending"]
 
     def approve(self, name: str, canonical_name: str | None = None) -> None:
         """
@@ -95,10 +128,48 @@ class TypeReviewLog:
         If canonical_name is given, alias the proposed name to an existing
         type in graph/schema/ instead of creating a new vocabulary entry.
         """
-        # TODO (DOC-22): implement; if aliasing, update resolution.AliasRegistry
-        raise NotImplementedError
+        items = self._read_all()
+        for item in items:
+            if item.proposed_name.casefold() == name.casefold():
+                item.status = "aliased" if canonical_name else "approved"
+                item.reviewer_note = (
+                    f"Aliased to existing canonical type {canonical_name}"
+                    if canonical_name
+                    else "Approved for schema promotion"
+                )
+                self._write_all(items)
+                return
+        raise KeyError(f"No proposed type named {name!r}")
 
     def reject(self, name: str, note: str) -> None:
         """Mark a proposed type as rejected with a reviewer note."""
-        # TODO (DOC-22): implement
-        raise NotImplementedError
+        items = self._read_all()
+        for item in items:
+            if item.proposed_name.casefold() == name.casefold():
+                item.status = "rejected"
+                item.reviewer_note = note
+                self._write_all(items)
+                return
+        raise KeyError(f"No proposed type named {name!r}")
+
+
+def _print_pending(path: str) -> None:
+    pending = TypeReviewLog(path).list_pending()
+    if not pending:
+        print("No pending proposed schema types.")
+        return
+    for item in pending:
+        print(f"{item.type_kind:6} {item.proposed_name:32} frequency={item.frequency}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Review pending Graphiti schema type proposals.")
+    parser.add_argument("command", choices=["review"])
+    parser.add_argument("--path", default="eval/governance_log.jsonl")
+    args = parser.parse_args()
+    if args.command == "review":
+        _print_pending(args.path)
+
+
+if __name__ == "__main__":
+    main()

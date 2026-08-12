@@ -1,0 +1,23 @@
+{
+  "id": "my-gl-no-obstacle-feature",
+  "segment": {
+    "segment_id": "overview-1",
+    "text": "The MY go-live overview documents general driver alerts but does not describe side approach obstacle detection or proximity sensor behavior.",
+    "content_type": "paragraph",
+    "section_path": "Overview",
+    "page_range": [1, 2]
+  },
+  "contextual_blurb": "This MY GL overview provides regional launch context but lacks the side approach obstacle detection feature.",
+  "metadata": {
+    "source_document_id": "DOC-SENSOR-MY-2024-GL",
+    "source_filename": "my_gl_driver_alerts.md",
+    "region": "MY",
+    "lifecycle_stage": "GL",
+    "section_path": "Overview",
+    "page_range": [1, 2],
+    "content_type": "paragraph"
+  },
+  "reference_time": "2024-04-01T00:00:00",
+  "expected_entities": ["Product", "Document"],
+  "expected_edges": ["MentionedIn"]
+}

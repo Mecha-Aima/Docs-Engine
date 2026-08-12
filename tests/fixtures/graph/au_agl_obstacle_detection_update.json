@@ -1,0 +1,23 @@
+{
+  "id": "au-agl-obstacle-detection-update",
+  "segment": {
+    "segment_id": "release-note-2",
+    "text": "After go-live, the AU update expands side approach obstacle detection to include cyclists. This AGL note supersedes the GL sensor threshold statement for the proximity sensor capability.",
+    "content_type": "paragraph",
+    "section_path": "AGL Updates > Sensor Behavior",
+    "page_range": [3, 4]
+  },
+  "contextual_blurb": "This AGL update from AU changes the post-launch behavior of the proximity sensor capability.",
+  "metadata": {
+    "source_document_id": "DOC-SENSOR-AU-2024-AGL",
+    "source_filename": "au_agl_obstacle_detection_update.md",
+    "region": "AU",
+    "lifecycle_stage": "AGL",
+    "section_path": "AGL Updates > Sensor Behavior",
+    "page_range": [3, 4],
+    "content_type": "paragraph"
+  },
+  "reference_time": "2024-08-15T00:00:00",
+  "expected_entities": ["Capability", "Document", "Event"],
+  "expected_edges": ["Supersedes", "RelatedTo"]
+}

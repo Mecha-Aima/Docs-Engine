@@ -1,48 +1,76 @@
 """
 retrieval/tuning/  —  DOC-25
 ==============================
-Lexical vs semantic weighting configuration for Graphiti's hybrid search.
+Signal rank-contribution weights for weighted RRF fusion.
 
-The actual tuning work is empirical: run the hand-written test question
-set in eval/test_questions.yaml, inspect ranking quality, adjust weights,
-repeat. This folder holds the weight values and the tooling to load them
-into KnowledgeSearcher.
+DOC-25 acceptance criteria:
+  "Bias toward BM25 for proper nouns, feature codes, and part numbers
+   since embedding matching is measurably weaker on alphanumeric tokens."
 
-Owner: teammate assigned to DOC-25.
-Epic:  Retrieval (DOC-23 through DOC-28)
+Original spec called for lexical_weight + semantic_weight summing to 1.0
+(score blending). That was respecced because Graphiti fuses BM25 and cosine
+via Reciprocal Rank Fusion (RRF), which is rank-based — no score weights
+exist in the package. The correct lever is the rank-contribution weight in
+fusion.weighted_rrf(), defined by SignalWeights in fusion.py.
 
-What belongs here
------------------
-weights.yaml (create this file alongside this __init__.py):
-  # Default weights — adjust based on eval/test_questions.yaml results
-  lexical_weight:  0.5   # BM25 / full-text weight
-  semantic_weight: 0.5   # embedding similarity weight
-  # Notes:
-  #   - Increase lexical_weight for corpora heavy in codes/IDs/part numbers
-  #     (enterprise technical docs tend to need lexical > semantic)
-  #   - Increase semantic_weight for natural-language-heavy query sets
-  #   - These are NOT magic numbers; validate against the test set in eval/
+This module is a thin loader: it reads weights.yaml and returns a
+SignalWeights instance for KnowledgeSearcher to pass to weighted_rrf().
+SignalWeights is the single authoritative weight type — no parallel
+WeightConfig class.
 
-WeightConfig dataclass (define here):
-  - lexical_weight: float  (0.0–1.0)
-  - semantic_weight: float (0.0–1.0; should sum to 1.0 with lexical)
-  - Validation: raise if either < 0.0 or > 1.0, or if sum ≠ 1.0
+Tuning workflow
+---------------
+1. Adjust lexical / semantic / graph in retrieval/tuning/weights.yaml.
+2. Run:  uv run python eval/run_eval.py
+3. Read eval/eval_report.json → recall@3, MRR, must_not_outrank.
+4. Iterate. Target: recall@3 = 9/10, MRR >= 0.87.
 
-load_weights(path: Path | None = None) → WeightConfig:
-  - Loads from weights.yaml by default
-  - Accepts a path override for testing
-  - Called by KnowledgeSearcher.__init__() in retrieval/search.py
-
-What does NOT belong here
---------------------------
-- Graph traversal hop limit → retrieval/traversal.py
-  (hop_limit is not a weight; it lives separately)
-- The eval questions       → eval/test_questions.yaml
-- Actual Graphiti API calls → retrieval/search.py
-
-Key references
---------------
-- Implementation plan §6 (Retrieval tuning — "empirical, not architectural")
-- Implementation plan §9 Phase 3 (retrieval tuning + test question set)
-- DOC-25 acceptance criteria
+Owner: DOC-25 (Mahad).
+Epic:  Retrieval (DOC-23 through DOC-39)
 """
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from knowledge_engine.retrieval.fusion import SignalWeights
+
+# Default weights applied when weights.yaml is missing or a key is absent.
+# lexical > semantic: enterprise technical corpora (feature codes, part
+# numbers, region names) are alphanumeric-heavy, where BM25 outperforms
+# cosine embeddings measurably (DOC-25 acceptance criterion).
+_DEFAULT_WEIGHTS = SignalWeights(lexical=2.0, semantic=1.0, graph=1.0)
+
+_WEIGHTS_PATH = Path(__file__).parent / "weights.yaml"
+
+
+def load_weights(path: Path | None = None) -> SignalWeights:
+    """
+    Load signal weights from YAML and return a validated SignalWeights.
+
+    Args:
+        path: Override path to a weights YAML file. Defaults to
+              ``retrieval/tuning/weights.yaml`` alongside this module.
+
+    Returns:
+        A ``SignalWeights`` instance. Validation (non-negative, at least one
+        non-zero) is enforced by ``SignalWeights.__post_init__``.
+
+    Notes:
+        If the file is missing, ``_DEFAULT_WEIGHTS`` is returned so the
+        searcher works even before the file has been committed.
+    """
+    resolved = path or _WEIGHTS_PATH
+    try:
+        with open(resolved, encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+    except FileNotFoundError:
+        return _DEFAULT_WEIGHTS
+
+    return SignalWeights(
+        lexical=float(data.get("lexical", _DEFAULT_WEIGHTS.lexical)),
+        semantic=float(data.get("semantic", _DEFAULT_WEIGHTS.semantic)),
+        graph=float(data.get("graph", _DEFAULT_WEIGHTS.graph)),
+    )

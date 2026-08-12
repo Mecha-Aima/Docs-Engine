@@ -23,6 +23,9 @@ dependencies = [
     # LLM SDKs — both are core because which one is used is runtime config
     "anthropic>=0.121.0",
     "openai>=2.53.0",
+    "docling[vlm]>=2.118.1",
+    "gdown>=6.1.0",
+    "graphiti-core[gemini,google-genai,groq]>=0.29.3",
 ]
 
 [project.optional-dependencies]
@@ -46,7 +49,17 @@ ingestion = [
 #     alongside falkordb; they don't conflict — different socket protocols)
 #   - falkordb>=1.6.1 requires redis>=7.1.0 (NOT redis<6.0; that was old lore
 #     from falkordblite's embedded mode — no longer applies to client mode)
-#   - redis 8.x is fully compatible with falkordb client mode
+#   - redis MUST be <8.1.0. Found during the Phase 0 spike (DOC-33), not
+#     theoretical — falkordb 1.6.2 + redis 8.1.0 cannot open a connection at all:
+#
+#       TypeError: Redis.__init__() got an unexpected keyword argument
+#                  'himport_registry'
+#
+#     redis 8.1.0 added HIMPORT and stores a `himport_registry` entry in the
+#     *async* pool's connection_kwargs. falkordb's `Is_Cluster()` probe copies
+#     those kwargs verbatim into a *synchronous* redis.Redis(**kwargs), which
+#     has no such parameter, so FalkorDriver() raises before any query runs.
+#     8.0.0 is verified working. Revisit once falkordb filters the kwargs.
 #   - SECURITY: use graphiti-core>=0.28.2 to avoid CVE-2026-32247
 #     (Cypher injection vulnerability fixed in 0.28.2)
 # ---------------------------------------------------------------------------
@@ -57,7 +70,10 @@ graph = [
     # Explicit pins for clarity and conflict-free resolution:
     "falkordb>=1.6.1",
     "neo4j>=6.2.0",       # DO NOT use the deprecated 'neo4j-driver' package
-    "redis>=8.1.0",       # Used by falkordb client; 8.x is fully compatible
+    # Both the MCP and retrieval tracks hit this independently. Upper bound is
+    # load-bearing — see the note above. Raise it only after verifying that
+    # FalkorDriver(host=..., port=...) actually constructs.
+    "redis>=8.0.1,<8.1.0",
 ]
 
 # ---------------------------------------------------------------------------
@@ -86,7 +102,13 @@ dev = [
     "pytest-asyncio>=0.24.0",  # async test support
     "ruff>=0.9.0",             # linting + formatting
     "mypy>=1.14.0",            # type checking
+    # PyYAML itself, not just its stubs. types-PyYAML below is mypy-only and
+    # installs no runtime module, so eval/test_questions.yaml (DOC-27), the
+    # DOC-25 tuning configs, and the Phase 0 spike chunks were all unreadable
+    # until this was added.
+    "PyYAML>=6.0.0",
     "types-PyYAML>=6.0.0",    # mypy stubs for yaml loading
+    "pypdf>=6.15.0",
 ]
 
 [build-system]

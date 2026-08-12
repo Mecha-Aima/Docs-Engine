@@ -55,7 +55,11 @@ Key references
 - DOC-20 acceptance criteria
 """
 
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from enum import Enum
+from pathlib import Path
+from typing import Any, cast
 
 
 class ConflictPolicy(Enum):
@@ -69,19 +73,113 @@ class ConflictPolicy(Enum):
     DEFER = "defer"  # Hold for human review before promoting either
 
 
-# TODO (DOC-20): Implement apply_gl_agl_policy()
-# This function is called when a contradiction between a GL and AGL edge
-# is detected. It should mutate the graph state according to the chosen
-# policy without breaking Graphiti's temporal index.
+@dataclass
+class ConflictReviewItem:
+    """A deferred GL/AGL conflict needing human review."""
+
+    gl_edge: dict[str, Any]
+    agl_edge: dict[str, Any]
+    policy: str
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+def _edge_attributes(edge: Any) -> dict[str, Any]:
+    if isinstance(edge, dict):
+        attrs = edge.get("attributes")
+        if not isinstance(attrs, dict):
+            attrs = {}
+            edge["attributes"] = attrs
+        return cast(dict[str, Any], attrs)
+    attributes = getattr(edge, "attributes", None)
+    if attributes is None or not isinstance(attributes, dict):
+        attributes = {}
+        edge.attributes = attributes
+    return cast(dict[str, Any], attributes)
+
+
+def _edge_to_dict(edge: Any) -> dict[str, Any]:
+    if isinstance(edge, dict):
+        return {str(k): v for k, v in edge.items()}
+    return {
+        "uuid": getattr(edge, "uuid", None),
+        "name": getattr(edge, "name", None),
+        "fact": getattr(edge, "fact", None),
+        "valid_at": str(getattr(edge, "valid_at", None)),
+        "invalid_at": str(getattr(edge, "invalid_at", None)),
+        "attributes": dict(getattr(edge, "attributes", {}) or {}),
+    }
+
+
+def _append_review_item(path: Path, item: ConflictReviewItem) -> None:
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        payload = asdict(item)
+        payload["created_at"] = item.created_at.isoformat()
+        handle.write(json.dumps(payload, sort_keys=True) + "\n")
+
+
+def _extract_lifecycle_stage(edge: Any) -> str | None:
+    if not edge:
+        return None
+    attrs = _edge_attributes(edge)
+    if attrs.get("lifecycle_stage"):
+        return str(attrs["lifecycle_stage"]).upper()
+
+    source_desc = None
+    if isinstance(edge, dict):
+        source_desc = edge.get("source_description")
+    else:
+        source_desc = getattr(edge, "source_description", None)
+
+    if source_desc:
+        try:
+            from knowledge_engine.mcp.provenance import decode_provenance
+            prov = decode_provenance(source_desc)
+            if prov and prov.lifecycle_stage:
+                return prov.lifecycle_stage.upper()
+        except Exception:
+            pass
+    return None
 
 
 def apply_gl_agl_policy(
-    # TODO (DOC-20): define the argument types once graph/schema/ types
-    # are stable. Likely: gl_edge: EntityEdge, agl_edge: EntityEdge
+    gl_edge: Any,
+    agl_edge: Any,
     policy: ConflictPolicy = ConflictPolicy.DISPUTE,
+    review_log_path: Path | str = "eval/gl_agl_conflict_review.jsonl",
 ) -> None:
     """
     Apply the configured GL/AGL conflict policy to a detected contradiction.
     """
-    # TODO (DOC-20): implement per ConflictPolicy branch
-    raise NotImplementedError
+    gl_stage = _extract_lifecycle_stage(gl_edge)
+    agl_stage = _extract_lifecycle_stage(agl_edge)
+
+    # Only apply GL/AGL conflict policy if both edges explicitly carry compatible lifecycle context
+    if not gl_stage or not agl_stage:
+        return
+
+    if gl_stage not in ("GL", "AGL") or agl_stage not in ("GL", "AGL"):
+        return
+
+    if policy is ConflictPolicy.SUPERSEDE:
+        return
+
+    if policy is ConflictPolicy.DISPUTE:
+        attributes = _edge_attributes(gl_edge)
+        attributes["disputed"] = True
+        attributes["disputed_by"] = getattr(agl_edge, "uuid", None) or (
+            agl_edge.get("uuid") if isinstance(agl_edge, dict) else None
+        )
+        attributes["dispute_policy"] = policy.value
+        return
+
+    _append_review_item(
+        Path(review_log_path),
+        ConflictReviewItem(
+            gl_edge=_edge_to_dict(gl_edge),
+            agl_edge=_edge_to_dict(agl_edge),
+            policy=policy.value,
+        ),
+    )
