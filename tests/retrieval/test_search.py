@@ -180,7 +180,7 @@ async def test_search_no_region_searches_all_known_regions(mock_graphiti, monkey
     class MockSettings:
         known_regions = ["AU", "MY", "UK", "IN"]
 
-    monkeypatch.setattr("knowledge_engine.config.get_settings", lambda: MockSettings())
+    monkeypatch.setattr("knowledge_engine.retrieval.search.get_settings", lambda: MockSettings())
 
     edge = _make_edge(group_id="UK", uuid="u-uk")
     mock_graphiti.search_.return_value = _make_results([edge])
@@ -205,7 +205,7 @@ async def test_search_cross_region_fallback(mock_graphiti, monkeypatch):
     class MockSettings:
         known_regions = ["AU", "MY", "UK", "IN"]
 
-    monkeypatch.setattr("knowledge_engine.config.get_settings", lambda: MockSettings())
+    monkeypatch.setattr("knowledge_engine.retrieval.search.get_settings", lambda: MockSettings())
 
     empty = _make_results([])
     fallback_edge = _make_edge(fact="cross region fact", group_id="MY", uuid="u-my")

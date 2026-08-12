@@ -148,3 +148,24 @@ class DoclingParser:
                     valid_results.append(res)
                     
         return valid_results
+
+def is_pdf_scanned_image(file_path: Path) -> bool:
+    """Checks if a PDF is a pure image scan by checking for digital text layers."""
+    if file_path.suffix.lower() != '.pdf':
+        return False
+        
+    try:
+        import fitz  # PyMuPDF
+        doc = fitz.open(file_path)
+        text_length = 0
+        for page in doc[:3]:
+            text_length += len(page.get_text().strip())
+        if text_length < 50:
+            return True
+        return False
+    except ImportError:
+        print("[Smart VLM Toggle] 'PyMuPDF' (fitz) is not installed. Defaulting to standard parsing.")
+        return False
+    except Exception as e:
+        print(f"[Smart VLM Toggle] WARNING: Verification failed for '{file_path.name}'. Defaulting to standard parsing. Error: {e}")
+        return False

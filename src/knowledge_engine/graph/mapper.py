@@ -3,6 +3,8 @@
 from datetime import datetime
 from typing import Any
 
+from graphiti_core.nodes import EpisodeType
+
 from knowledge_engine.graph.schema import get_edge_type_map, get_edge_types, get_entity_types
 
 CUSTOM_EXTRACTION_INSTRUCTIONS = """
@@ -29,6 +31,34 @@ def _format_page_range(page_range: Any) -> str:
     return f"pages {page_range}"
 
 
+def parse_edge_attributes(edge: Any) -> dict[str, Any]:
+    """Parse edge.attributes into a standard dict containing core metadata fields.
+
+    Parameters
+    ----------
+    edge : Any
+        An EntityEdge instance or dictionary.
+
+    Returns
+    -------
+    dict[str, Any]
+        Dictionary with keys: source_document_id, lifecycle_stage, page_range.
+    """
+    if isinstance(edge, dict):
+        attrs = edge.get("attributes", {})
+    else:
+        attrs = getattr(edge, "attributes", {})
+
+    if not isinstance(attrs, dict):
+        attrs = {}
+
+    return {
+        "source_document_id": attrs.get("source_document_id", "unknown-document"),
+        "lifecycle_stage": attrs.get("lifecycle_stage", "unknown"),
+        "page_range": attrs.get("page_range", None),
+    }
+
+
 def build_episode_kwargs(
     segment: Any,
     metadata: Any,
@@ -36,8 +66,6 @@ def build_episode_kwargs(
     reference_time: datetime,
 ) -> dict[str, Any]:
     """Build keyword arguments for ``Graphiti.add_episode`` from one segment."""
-    from graphiti_core.nodes import EpisodeType
-
     source_document_id = _get_value(metadata, "source_document_id", "unknown-document")
     source_filename = _get_value(metadata, "source_filename", "unknown-source")
     region = _get_value(metadata, "region", "unknown")
@@ -62,3 +90,4 @@ def build_episode_kwargs(
         "edge_type_map": get_edge_type_map(),
         "custom_extraction_instructions": CUSTOM_EXTRACTION_INSTRUCTIONS,
     }
+

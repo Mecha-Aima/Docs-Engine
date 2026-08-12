@@ -31,6 +31,14 @@ EXPECTED_TOOLS = {
     "add_episode",
     "delete_episode",
     "graph_status",
+    "ingest_document",
+    "delete_document",
+    "get_ingestion_status",
+    "get_entity_subgraph",
+    "multi_query_search",
+    "compare_documents",
+    "explore_topics",
+    "trace_fact_history",
 }
 
 

@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Knowledge Engine Demo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+    <style>
+        :root {
+            --bg: #0d1117;
+            --surface: rgba(22, 27, 34, 0.7);
+            --border: rgba(255, 255, 255, 0.1);
+            --text-main: #e6edf3;
+            --text-muted: #8b949e;
+            --accent: #58a6ff;
+            --success: #238636;
+            --error: #f85149;
+            --font-ui: 'Inter', sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+        }
+
+        body {
+            background-color: var(--bg);
+            color: var(--text-main);
+            font-family: var(--font-ui);
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 1200px;
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 1rem;
+        }
+
+        .title {
+            font-size: 1.5rem;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+        }
+
+        .badge {
+            background: rgba(88, 166, 255, 0.1);
+            color: var(--accent);
+            padding: 0.25rem 0.75rem;
+            border-radius: 9999px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .badge::before {
+            content: "";
+            display: block;
+            width: 8px;
+            height: 8px;
+            background: var(--accent);
+            border-radius: 50%;
+            box-shadow: 0 0 8px var(--accent);
+        }
+
+        .card {
+            background: var(--surface);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+        }
+
+        .card-title {
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-muted);
+            margin-top: 0;
+            margin-bottom: 1rem;
+            font-weight: 600;
+        }
+
+        .form-row {
+            display: flex;
+            gap: 1rem;
+            align-items: flex-end;
+            margin-bottom: 1rem;
+        }
+
+        .input-group {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        label {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+        }
+
+        input[type="text"], select {
+            background: rgba(0,0,0,0.2);
+            border: 1px solid var(--border);
+            color: var(--text-main);
+            padding: 0.75rem 1rem;
+            border-radius: 6px;
+            font-family: var(--font-mono);
+            font-size: 0.9rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        input[type="text"]:focus, select:focus {
+            border-color: var(--accent);
+        }
+        
+        select option {
+            background-color: #ffffff;
+            color: #000000;
+        }
+
+        button {
+            background: var(--accent);
+            color: #000;
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 6px;
+            font-family: var(--font-ui);
+            font-weight: 600;
+            font-size: 0.95rem;
+            cursor: pointer;
+            transition: opacity 0.2s;
+            height: 45px;
+        }
+        button:hover {
+            opacity: 0.9;
+        }
+        button:disabled {
+            background: var(--text-muted);
+            cursor: not-allowed;
+            opacity: 0.5;
+        }
+        button.secondary {
+            background: rgba(255,255,255,0.1);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+        }
+        button.secondary:hover {
+            background: rgba(255,255,255,0.2);
+        }
+
+        .demo-options {
+            border-top: 1px dashed var(--border);
+            padding-top: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        /* Pipeline Visual */
+        .pipeline {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-top: 2rem;
+            margin-bottom: 1rem;
+            position: relative;
+        }
+        
+        .pipeline::before {
+            content: '';
+            position: absolute;
+            top: 20px;
+            left: 10%;
+            right: 10%;
+            height: 2px;
+            background: var(--border);
+            z-index: 0;
+        }
+
+        .stage {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.5rem;
+            position: relative;
+            z-index: 1;
+            width: 25%;
+        }
+
+        .stage-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: var(--bg);
+            border: 2px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 1.2rem;
+            transition: all 0.3s ease;
+            color: var(--text-muted);
+        }
+
+        .stage.running .stage-icon {
+            border-color: var(--accent);
+            color: var(--accent);
+            box-shadow: 0 0 15px rgba(88, 166, 255, 0.3);
+            animation: pulse 1.5s infinite;
+        }
+
+        .stage.complete .stage-icon {
+            border-color: var(--success);
+            color: var(--success);
+            background: rgba(35, 134, 54, 0.1);
+        }
+
+        .stage.error .stage-icon {
+            border-color: var(--error);
+            color: var(--error);
+        }
+
+        .stage-label {
+            font-weight: 600;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            font-size: 0.85rem;
+            color: var(--text-muted);
+        }
+        .stage.running .stage-label { color: var(--accent); }
+        .stage.complete .stage-label { color: var(--success); }
+        
+        .stage-subtext {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            text-align: center;
+            min-height: 2lh; /* reserve 2 lines */
+        }
+        .stage.running .stage-subtext { color: var(--text-main); }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.4); }
+            70% { box-shadow: 0 0 0 10px rgba(88, 166, 255, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0); }
+        }
+
+        /* Graph Explorer */
+        .graph-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-bottom: 1rem;
+        }
+        
+        .graph-stats {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+        }
+        
+        .graph-toolbar {
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+        }
+
+        .graph-zone {
+            display: flex;
+            gap: 1rem;
+            height: 500px;
+        }
+        
+        #graph-container {
+            flex: 1;
+            background: rgba(0,0,0,0.2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .empty-state {
+            text-align: center;
+            color: var(--text-muted);
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        .empty-state-icon {
+            font-size: 2rem;
+            opacity: 0.5;
+        }
+
+        .details-panel {
+            width: 300px;
+            background: rgba(0,0,0,0.2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+            overflow-y: auto;
+        }
+
+        .details-title {
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: var(--text-main);
+            word-break: break-all;
+            margin: 0;
+            padding-bottom: 0.5rem;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .prop-row {
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+        }
+        .prop-label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            letter-spacing: 0.5px;
+        }
+        .prop-value {
+            font-family: var(--font-mono);
+            font-size: 0.85rem;
+        }
+        
+        .blurb-box {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 1rem;
+            margin: 1rem 0;
+            position: relative;
+        }
+        
+        .blurb-title {
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-muted);
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+        }
+        
+        .blurb-content {
+            font-size: 0.9rem;
+            line-height: 1.5;
+            color: var(--text-main);
+        }
+        
+        .inline-props {
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+        
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <div class="title">Knowledge Engine</div>
+        <div class="badge">LOCAL DEMO</div>
+    </header>
+
+    <!-- Zone 1: Ingestion -->
+    <div class="card">
+        <h2 class="card-title">Document Source</h2>
+        <div class="form-row">
+            <div class="input-group">
+                <input type="text" id="filepath" placeholder="/path/to/document.pdf or select fixture...">
+            </div>
+            <button id="run-btn" onclick="runPipeline()">Run Pipeline →</button>
+        </div>
+        
+        <div class="demo-options">
+            <label>Demo Options</label>
+            <select id="fixture-select" style="max-width: 300px;">
+                <option value="">-- Select Fixture --</option>
+            </select>
+        </div>
+    </div>
+
+    <!-- Zone 2: Pipeline -->
+    <div class="card" id="pipeline-card" style="opacity: 0.5; pointer-events: none; transition: opacity 0.3s;">
+        <h2 class="card-title">Ingestion Pipeline</h2>
+        
+        <div class="pipeline">
+            <div class="stage pending" id="stage-parse">
+                <div class="stage-icon">○</div>
+                <div class="stage-label">Parse</div>
+                <div class="stage-subtext" id="subtext-parse">Pending</div>
+            </div>
+            <div class="stage pending" id="stage-segment">
+                <div class="stage-icon">○</div>
+                <div class="stage-label">Segment</div>
+                <div class="stage-subtext" id="subtext-segment">Pending</div>
+            </div>
+            <div class="stage pending" id="stage-blurbs">
+                <div class="stage-icon">○</div>
+                <div class="stage-label">Blurbs</div>
+                <div class="stage-subtext" id="subtext-blurbs">Pending</div>
+            </div>
+            <div class="stage pending" id="stage-submit">
+                <div class="stage-icon">○</div>
+                <div class="stage-label">Submit</div>
+                <div class="stage-subtext" id="subtext-submit">Pending</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Zone 3: Graph Explorer -->
+    <div class="card">
+        <div class="graph-header">
+            <h2 class="card-title" style="margin: 0;">Knowledge Graph</h2>
+            <div class="graph-toolbar hidden" id="graph-toolbar">
+                <input type="text" id="search-input" placeholder="Search nodes..." onkeyup="filterNodes()" style="padding: 0.4rem 0.8rem; height: 35px; width: 200px;">
+                <button class="secondary" onclick="fitGraph()" style="height: 35px; padding: 0 1rem;">Fit</button>
+                <button class="secondary" onclick="resetGraph()" style="height: 35px; padding: 0 1rem;">Reset</button>
+            </div>
+        </div>
+        
+        <div id="graph-stats" class="graph-stats" style="margin-bottom: 1rem;">
+            No graph generated yet.<br>Run the ingestion pipeline to visualize the resulting entities and relationships.
+        </div>
+
+        <div class="graph-zone">
+            <div id="graph-container">
+                <div class="empty-state" id="empty-state">
+                    <div class="empty-state-icon">◌</div>
+                    <div>No graph generated yet.</div>
+                </div>
+            </div>
+            
+            <div class="details-panel hidden" id="details-panel">
+                <h3 class="card-title" style="margin-bottom: 0;" id="det-panel-type">NODE DETAILS</h3>
+                <div class="details-title" id="det-title">Select a node</div>
+                <div id="det-props" style="display: flex; flex-direction: column; gap: 1rem;">
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let network = null;
+    let allNodes = null;
+    let originalData = null;
+    let currentFixturePath = "";
+
+    const DEFAULT_TEXTS = {
+        parse: "Parsing document...",
+        segment: "Segmenting document...",
+        blurbs: "Generating blurbs...",
+        submit: "Submitting to knowledge graph..."
+    };
+
+    // 1. Load fixtures dropdown on start
+    fetch('/api/fixtures')
+        .then(r => r.json())
+        .then(data => {
+            const select = document.getElementById('fixture-select');
+            data.forEach(f => {
+                const opt = document.createElement('option');
+                opt.value = f.path;
+                opt.textContent = `${f.region} [${f.stage}] - ${f.id}`;
+                select.appendChild(opt);
+            });
+            select.addEventListener('change', e => {
+                if (e.target.value) {
+                    document.getElementById('filepath').value = e.target.value;
+                }
+            });
+        });
+
+    function resetPipeline() {
+        ['parse', 'segment', 'blurbs', 'submit'].forEach(id => {
+            const el = document.getElementById('stage-' + id);
+            el.className = 'stage pending';
+            el.querySelector('.stage-icon').textContent = '○';
+            document.getElementById('subtext-' + id).textContent = 'Pending';
+        });
+        document.getElementById('pipeline-card').style.opacity = '1';
+    }
+
+    function setStageState(stage, status, msg) {
+        const el = document.getElementById('stage-' + stage);
+        if (!el) return;
+        
+        el.className = `stage ${status}`;
+        
+        const subtextEl = document.getElementById('subtext-' + stage);
+        
+        if (status === 'running') {
+            el.querySelector('.stage-icon').textContent = '◉';
+            subtextEl.textContent = msg || DEFAULT_TEXTS[stage];
+        } else if (status === 'complete') {
+            el.querySelector('.stage-icon').textContent = '✓';
+            subtextEl.textContent = msg || 'Complete';
+        } else if (status === 'error') {
+            el.querySelector('.stage-icon').textContent = '!';
+            subtextEl.textContent = msg || 'Failed';
+        }
+    }
+
+    function runPipeline() {
+        const path = document.getElementById('filepath').value;
+        if (!path) return;
+        
+        currentFixturePath = path;
+
+        const btn = document.getElementById('run-btn');
+        btn.disabled = true;
+        btn.textContent = 'Running...';
+        
+        // Hide old graph tools
+        document.getElementById('graph-toolbar').classList.add('hidden');
+        document.getElementById('details-panel').classList.add('hidden');
+        document.getElementById('empty-state').classList.remove('hidden');
+        document.getElementById('graph-stats').innerHTML = 'Pipeline running...';
+        
+        if (network) {
+            network.destroy();
+            network = null;
+        }
+        
+        resetPipeline();
+
+        fetch('/api/run', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({path: path})
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) {
+                alert(data.error);
+                btn.disabled = false;
+                btn.textContent = 'Run Pipeline →';
+                return;
+            }
+            startSSE(data.run_id, btn);
+        })
+        .catch(err => {
+            console.error(err);
+            btn.disabled = false;
+            btn.textContent = 'Run Pipeline →';
+        });
+    }
+
+    function startSSE(runId, btn) {
+        const source = new EventSource(`/api/stream/${runId}`);
+        
+        source.onmessage = function(e) {
+            const data = JSON.parse(e.data);
+            
+            if (data.stage === 'done') {
+                source.close();
+                btn.disabled = false;
+                btn.textContent = 'Run Pipeline →';
+                document.getElementById('graph-stats').innerHTML = 'Pipeline completed. Loading graph...';
+                loadGraph(runId);
+            } else if (data.status === 'error') {
+                setStageState(data.stage, 'error', data.message);
+                source.close();
+                btn.disabled = false;
+                btn.textContent = 'Retry';
+                document.getElementById('graph-stats').innerHTML = 'Pipeline failed.';
+            } else {
+                setStageState(data.stage, data.status, data.message);
+            }
+        };
+    }
+
+    function loadGraph(runId = "") {
+        const url = runId ? `/api/graph?run_id=${runId}` : '/api/graph';
+        fetch(url)
+            .then(r => r.json())
+            .then(data => {
+                document.getElementById('empty-state').classList.add('hidden');
+                document.getElementById('graph-toolbar').classList.remove('hidden');
+                document.getElementById('details-panel').classList.remove('hidden');
+                
+                // Since api/graph returns everything, we filter to just the relevant fixture if possible
+                // For simplicity in the demo, we assume the backend returned the active graph.
+                // Since the backend loads all fixtures, let's just render the nodes for now.
+                // In a perfect world we'd filter `data.nodes` by `currentFixturePath`.
+                
+                originalData = data;
+                allNodes = new vis.DataSet(data.nodes);
+                const allEdges = new vis.DataSet(data.edges);
+                
+                const filename = currentFixturePath.split('/').pop() || 'document';
+                document.getElementById('graph-stats').innerHTML = `Generated from: <span style="font-family: var(--font-mono);">${filename}</span><br>${data.nodes.length} nodes · ${data.edges.length} relationships`;
+
+                const container = document.getElementById('graph-container');
+                const graphData = {
+                    nodes: allNodes,
+                    edges: allEdges
+                };
+                const options = {
+                    nodes: { font: { face: 'Inter' } },
+                    edges: { 
+                        smooth: { type: 'continuous' } 
+                    },
+                    physics: {
+                        barnesHut: { gravitationalConstant: -2000, centralGravity: 0.3, springLength: 150 }
+                    },
+                    interaction: { hover: true, tooltipDelay: 200 }
+                };
+                
+                network = new vis.Network(container, graphData, options);
+                
+                network.on("click", function (params) {
+                    if (params.nodes.length > 0) {
+                        const nodeId = params.nodes[0];
+                        const node = data.nodes.find(n => n.id === nodeId);
+                        
+                        // Count connections
+                        const edgeCount = data.edges.filter(e => e.from === nodeId || e.to === nodeId).length;
+                        showNodeDetails(node, edgeCount);
+                    } else if (params.edges.length > 0) {
+                        const edgeId = params.edges[0];
+                        const edge = allEdges.get(edgeId); // vis.DataSet allows .get()
+                        
+                        // Fallback if not found in dataset directly (sometimes vis returns internal id)
+                        const rawEdge = data.edges.find(e => e.id === edgeId) || data.edges.find(e => e.from === edge.from && e.to === edge.to);
+                        if (rawEdge) showEdgeDetails(rawEdge, data.nodes);
+                    }
+                });
+            });
+    }
+
+    function showNodeDetails(node, edgeCount) {
+        document.getElementById('det-panel-type').textContent = 'NODE DETAILS';
+        
+        const props = node.properties || {};
+        
+        // Render subtitle like "ENTITY · UK"
+        const typeStr = props.type ? props.type.toUpperCase() : '';
+        const regionStr = props.region ? props.region.toUpperCase() : '';
+        const subtitle = [typeStr, regionStr].filter(Boolean).join(' · ');
+        
+        document.getElementById('det-title').innerHTML = `
+            <div>${node.label}</div>
+            ${subtitle ? `<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.25rem;">${subtitle}</div>` : ''}
+        `;
+        
+        let html = ``;
+        
+        // 1. Prominent Blurb section
+        if (props.blurb) {
+            html += `
+            <div class="blurb-box">
+                <div class="blurb-title">ABOUT THIS ENTITY</div>
+                <div class="blurb-content">${props.blurb}</div>
+            </div>`;
+        }
+        
+        // 2. Source
+        if (props.source) html += propRow('SOURCE', props.source);
+        
+        // 3. Inline Page and Lifecycle
+        let inlineHtml = [];
+        if (props.page && props.page !== "None") inlineHtml.push(`PAGE ${props.page}`);
+        if (props.lifecycle_stage) inlineHtml.push(`LIFECYCLE ${props.lifecycle_stage}`);
+        
+        if (inlineHtml.length > 0) {
+            html += `
+            <div class="prop-row" style="margin-top: 0.5rem;">
+                <span class="prop-label" style="display: flex; gap: 0.75rem;">
+                    ${inlineHtml.map(t => `<span>${t}</span>`).join(' <span style="opacity:0.3">•</span> ')}
+                </span>
+            </div>`;
+        }
+        
+        // 4. Connections
+        html += `
+        <div class="prop-row" style="margin-top: 0.5rem;">
+            <span class="prop-label">${edgeCount} CONNECTIONS</span>
+        </div>`;
+
+        document.getElementById('det-props').innerHTML = html;
+    }
+    
+    function showEdgeDetails(edge, nodesList) {
+        document.getElementById('det-panel-type').textContent = 'EDGE DETAILS';
+        document.getElementById('det-title').textContent = edge.label || edge.title || 'RELATES_TO';
+        
+        const fromNode = nodesList.find(n => n.id === edge.from);
+        const toNode = nodesList.find(n => n.id === edge.to);
+        
+        let html = ``;
+        html += propRow('FROM', fromNode ? fromNode.label : edge.from);
+        html += propRow('TO', toNode ? toNode.label : edge.to);
+        
+        const props = edge.properties || {};
+        if (props.source) html += propRow('SOURCE', props.source);
+        if (props.page) html += propRow('PAGE', props.page);
+        
+        document.getElementById('det-props').innerHTML = html;
+    }
+    
+    function propRow(label, value) {
+        return `
+        <div class="prop-row">
+            <span class="prop-label">${label}</span>
+            <span class="prop-value">${value}</span>
+        </div>`;
+    }
+
+    function fitGraph() {
+        if (network) network.fit({animation: {duration: 500}});
+    }
+    
+    function resetGraph() {
+        document.getElementById('search-input').value = "";
+        filterNodes();
+        fitGraph();
+    }
+    
+    function filterNodes() {
+        if (!network || !allNodes || !originalData) return;
+        const q = document.getElementById('search-input').value.toLowerCase();
+        
+        const updates = originalData.nodes.map(n => {
+            if (!q || n.label.toLowerCase().includes(q)) {
+                return { id: n.id, color: n.color, font: {color: "#fff"} }; // restore
+            } else {
+                return { id: n.id, color: {background: "rgba(100,100,100,0.1)", border: "rgba(100,100,100,0.2)"}, font: {color: "#555"} }; // dim
+            }
+        });
+        allNodes.update(updates);
+    }
+</script>
+</body>
+</html>

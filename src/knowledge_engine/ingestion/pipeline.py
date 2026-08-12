@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from knowledge_engine.config import get_graphiti_client
+from knowledge_engine.config import get_graphiti_client, get_settings
 from knowledge_engine.graph.schema import (
     get_edge_type_map,
     get_edge_types,
@@ -30,8 +30,8 @@ from knowledge_engine.ingestion.manifest import (
     scan_and_generate_manifest,
 )
 from knowledge_engine.ingestion.metadata import Episode, build_episodes
-from knowledge_engine.ingestion.parsing.parser import DoclingParser
-from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter
+from knowledge_engine.ingestion.parsing.parser import DoclingParser, is_pdf_scanned_image
+from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter, should_skip_extraction
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +136,12 @@ async def add_document(
     # 1. Parse document using layout-aware Docling parser
     print(f"[Ingestion] Parsing document: {path.name}", flush=True)
     logger.info(f"[Ingestion] Parsing document: {path.name}")
-    parser = DoclingParser(ocr_enabled=False)
+    
+    needs_vlm = is_pdf_scanned_image(path)
+    if needs_vlm:
+        logger.info(f"[Ingestion] '{path.name}' detected as heavy scanned image. Enabling VLM OCR...")
+        
+    parser = DoclingParser(ocr_enabled=needs_vlm)
     conversion_result = parser.parse(path)
     docling_doc = conversion_result.document
 
@@ -176,7 +181,27 @@ async def add_document(
         extra=extra,
     )
 
-    # 5. Submit episodes to Graphiti client if provided
+    # 5. Submit high-value episodes to Graphiti client if provided (DOC-50)
+    settings = get_settings()
+    min_chars = getattr(settings, "skip_extraction_min_chars", 50)
+    min_words = getattr(settings, "skip_extraction_min_words", 8)
+
+    extractable_segment_ids = {
+        s.segment_id for s in segments if not should_skip_extraction(s, min_chars=min_chars, min_words=min_words)
+    }
+    skipped_count = len(segments) - len(extractable_segment_ids)
+    graph_episodes = [ep for ep in episodes if ep.segment_id in extractable_segment_ids]
+
+    logger.info(
+        f"[Ingestion] Segment breakdown for '{path.name}': {len(graph_episodes)} extractable episodes, "
+        f"{skipped_count} skipped (furniture/headings/micro-fragments)."
+    )
+    print(
+        f"[Ingestion] Segment breakdown: {len(graph_episodes)} extractable episodes, "
+        f"{skipped_count} skipped low-value segments",
+        flush=True,
+    )
+
     client = graphiti_client
     if client is None:
         try:
@@ -192,17 +217,34 @@ async def add_document(
         edge_type_map = _get_cached_edge_type_map()
         ep_type = _get_episode_type()
 
-        for ep in episodes:
+        from knowledge_engine.mcp.provenance import Provenance, encode_provenance
+
+        for ep in graph_episodes:
             try:
                 ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
                 ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
+
+                stage_val = str(getattr(ep.metadata, "gl_agl_stage", "GL") or "GL").upper()
+                if stage_val not in ("GL", "AGL"):
+                    stage_val = "GL"
+
+                prov_rec = Provenance(
+                    source_document_id=path.name,
+                    source_filename=path.name,
+                    region=getattr(ep.metadata, "region", None) or final_region,
+                    lifecycle_stage=stage_val,
+                    section_path=str(getattr(ep.metadata, "section_path", "") or ""),
+                    page_start=getattr(ep.metadata, "page_number", None),
+                    page_end=getattr(ep.metadata, "page_number", None),
+                    content_type=str(getattr(ep, "segment_type", "paragraph") or "paragraph"),
+                )
 
                 await client.add_episode(
                     name=ep.episode_id,
                     episode_body=f"{ep.blurb}\n\n{ep.content}".strip(),
                     source=ep_type,
-                    source_description=f"{ep.metadata.region} {ep.metadata.gl_agl_stage} segment",
-                    group_id=ep.metadata.region or "GLOBAL",
+                    source_description=encode_provenance(prov_rec),
+                    group_id=ep.metadata.region or final_region,
                     reference_time=ref_time,
                     entity_types=entity_types,
                     edge_types=edge_types,
@@ -212,8 +254,8 @@ async def add_document(
                 logger.error(f"[Ingestion] Failed to submit episode '{ep.episode_id}': {e}")
 
     _INGESTED_HASH_CACHE.add(file_hash)
-    print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} episodes).", flush=True)
-    logger.info(f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} episodes).")
+    print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).", flush=True)
+    logger.info(f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).")
     return episodes
 
 
