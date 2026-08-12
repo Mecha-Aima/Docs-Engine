@@ -136,6 +136,7 @@ async def add_document(
     file_path: str | Path,
     region: str | None = None,
     lifecycle_stage: str | None = None,
+    source_context: dict[str, str] | None = None,
     graphiti_client: Any = None,
     use_llm_blurbs: bool = True,
     force: bool = False,
@@ -156,7 +157,15 @@ async def add_document(
     inferred = infer_metadata_from_path(path, base_dir)
 
     final_region = region or inferred.get("region") or "GLOBAL"
-    final_stage = lifecycle_stage or inferred.get("lifecycle_stage") or "FINAL"
+    raw_stage = lifecycle_stage or inferred.get("lifecycle_stage")
+
+    merged_context: dict[str, str] = dict(source_context) if source_context else {}
+    if raw_stage:
+        merged_context["lifecycle_stage"] = str(raw_stage).strip().upper() if str(raw_stage).strip().upper() in ("GL", "AGL") else str(raw_stage).strip()
+
+    final_source_context = merged_context if merged_context else None
+    final_stage = merged_context.get("lifecycle_stage") if merged_context else None
+
     file_hash = calculate_sha256(path)
 
     # Check idempotency guard
@@ -212,6 +221,7 @@ async def add_document(
         blurbs_by_segment_id=blurbs,
         region=final_region,
         gl_agl_stage=final_stage,
+        source_context=final_source_context,
         extra=extra,
     )
 
@@ -283,15 +293,14 @@ async def add_document(
                 ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
                 ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
 
-                stage_val = str(getattr(ep.metadata, "gl_agl_stage", "GL") or "GL").upper()
-                if stage_val not in ("GL", "AGL"):
-                    stage_val = "GL"
+                stage_val = ep.metadata.gl_agl_stage
 
                 prov_rec = Provenance(
                     source_document_id=path.name,
                     source_filename=path.name,
                     region=getattr(ep.metadata, "region", None) or final_region,
                     lifecycle_stage=stage_val,
+                    source_context=ep.metadata.source_context or final_source_context,
                     section_path=str(getattr(ep.metadata, "section_path", "") or ""),
                     page_start=getattr(ep.metadata, "page_number", None),
                     page_end=getattr(ep.metadata, "page_number", None),

@@ -88,7 +88,7 @@ def test_parse_edge_attributes_from_dict_and_object() -> None:
     parsed_empty = parse_edge_attributes({})
     assert parsed_empty == {
         "source_document_id": "unknown-document",
-        "lifecycle_stage": "unknown",
+        "lifecycle_stage": None,
         "page_range": None,
     }
 

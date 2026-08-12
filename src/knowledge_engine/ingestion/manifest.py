@@ -121,7 +121,7 @@ def infer_metadata_from_path(file_path: Path, intake_path: Path) -> dict[str, An
 
     return {
         "region": inferred_region or "GLOBAL",
-        "lifecycle_stage": inferred_stage or "FINAL",
+        "lifecycle_stage": inferred_stage,
         "extra": extra,
     }
 
@@ -129,7 +129,8 @@ def infer_metadata_from_path(file_path: Path, intake_path: Path) -> dict[str, An
 class ManifestEntry(BaseModel):
     source_path: str = Field(..., description="String or Path to the file.")
     region: str = Field("GLOBAL", description="Region code or partition.")
-    lifecycle_stage: str = Field("FINAL", description="Lifecycle stage or version tag.")
+    lifecycle_stage: Optional[str] = Field(None, description="Lifecycle stage or version tag.")
+    source_context: Optional[dict[str, str]] = Field(None, description="Extensible source metadata tags.")
     file_hash: str = Field(..., description="SHA-256 hash string for integrity tracking.")
     timestamp: str = Field(..., description="ISO timestamp of intake.")
     extra: dict[str, Any] = Field(default_factory=dict, description="Additional inferred enterprise tags.")
@@ -141,6 +142,7 @@ class ManifestEntry(BaseModel):
         return GraphitiMetadata(
             group_id=self.region,
             lifecycle_stage=self.lifecycle_stage,
+            source_context=self.source_context,
             source_path=self.source_path,
             file_hash=self.file_hash,
             timestamp=self.timestamp,

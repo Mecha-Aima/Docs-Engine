@@ -89,7 +89,8 @@ class Provenance(BaseModel):
     source_document_id: str = Field(description="Stable, deterministic ID for the source file")
     source_filename: str = Field(description="Original human-readable filename")
     region: str = Field(description="Region code; also the episode's group_id")
-    lifecycle_stage: str = Field(description="GL or AGL")
+    lifecycle_stage: str | None = Field(default=None, description="GL or AGL if applicable, else None")
+    source_context: dict[str, str] | None = Field(default=None, description="Extensible source metadata tags")
     section_path: str = Field(default="", description="e.g. 'Chapter 3 > Section 4.2'")
     page_start: int | None = Field(default=None)
     page_end: int | None = Field(default=None)
@@ -102,8 +103,10 @@ class Provenance(BaseModel):
 
     @field_validator("lifecycle_stage")
     @classmethod
-    def _check_lifecycle(cls, value: str) -> str:
-        normalised = value.strip().upper()
+    def _check_lifecycle(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalised = str(value).strip().upper()
         if normalised not in VALID_LIFECYCLE_STAGES:
             raise ValueError(
                 f"lifecycle_stage must be one of {VALID_LIFECYCLE_STAGES}, got {value!r}"
@@ -113,11 +116,13 @@ class Provenance(BaseModel):
     def episode_name(self) -> str:
         """A short, human-scannable episode name for the graph browser."""
         location = self.section_path or self.content_type
-        return f"{self.source_filename} [{self.region}/{self.lifecycle_stage}] {location}".strip()
+        tag = f"{self.region}/{self.lifecycle_stage}" if self.lifecycle_stage else self.region
+        return f"{self.source_filename} [{tag}] {location}".strip()
 
     def citation(self) -> str:
         """One-line human-readable citation for an agent to quote."""
-        parts = [self.source_filename, f"{self.region}/{self.lifecycle_stage}"]
+        tag = f"{self.region}/{self.lifecycle_stage}" if self.lifecycle_stage else self.region
+        parts = [self.source_filename, tag]
         if self.section_path:
             parts.append(self.section_path)
         if self.page_start is not None:

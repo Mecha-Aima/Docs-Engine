@@ -120,6 +120,30 @@ def _append_review_item(path: Path, item: ConflictReviewItem) -> None:
         handle.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
+def _extract_lifecycle_stage(edge: Any) -> str | None:
+    if not edge:
+        return None
+    attrs = _edge_attributes(edge)
+    if attrs.get("lifecycle_stage"):
+        return str(attrs["lifecycle_stage"]).upper()
+
+    source_desc = None
+    if isinstance(edge, dict):
+        source_desc = edge.get("source_description")
+    else:
+        source_desc = getattr(edge, "source_description", None)
+
+    if source_desc:
+        try:
+            from knowledge_engine.mcp.provenance import decode_provenance
+            prov = decode_provenance(source_desc)
+            if prov and prov.lifecycle_stage:
+                return prov.lifecycle_stage.upper()
+        except Exception:
+            pass
+    return None
+
+
 def apply_gl_agl_policy(
     gl_edge: Any,
     agl_edge: Any,
@@ -129,6 +153,16 @@ def apply_gl_agl_policy(
     """
     Apply the configured GL/AGL conflict policy to a detected contradiction.
     """
+    gl_stage = _extract_lifecycle_stage(gl_edge)
+    agl_stage = _extract_lifecycle_stage(agl_edge)
+
+    # Only apply GL/AGL conflict policy if both edges explicitly carry compatible lifecycle context
+    if not gl_stage or not agl_stage:
+        return
+
+    if gl_stage not in ("GL", "AGL") or agl_stage not in ("GL", "AGL"):
+        return
+
     if policy is ConflictPolicy.SUPERSEDE:
         return
 

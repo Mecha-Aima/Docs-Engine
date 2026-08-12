@@ -72,30 +72,41 @@ Key references
 """
 
 
-# TODO (DOC-31): implement check_feature_exists as an MCP-registered tool
-# See mcp/server.py for how this gets registered.
-#
-# Pseudocode of the core logic:
-#
-# async def check_feature_exists(feature_description: str,
-#                                region: str | None = None) -> dict:
-#     searcher = KnowledgeSearcher(...)   # inject from config
-#     results = await searcher.search(feature_description, region=region)
-#
-#     in_requested_region = any(r.region == region for r in results)
-#     cross_region_results = [r for r in results if r.region != region]
-#
-#     cross_region_note = None
-#     if not in_requested_region and cross_region_results:
-#         cross_region_note = (
-#             f"Not documented in {region}, but found in "
-#             f"{cross_region_results[0].region} "
-#             f"({cross_region_results[0].lifecycle_stage})"
-#         )
-#
-#     return {
-#         "found": bool(results),
-#         "in_requested_region": in_requested_region,
-#         "results": [r.__dict__ for r in results],
-#         "cross_region_note": cross_region_note,
-#     }
+from typing import Any
+from knowledge_engine.retrieval.search import KnowledgeSearcher, SearchResult
+
+
+async def check_feature_exists(
+    graphiti_client: Any,
+    feature_description: str,
+    region: str | None = None,
+    lifecycle_stage: str | None = None,
+) -> dict[str, Any]:
+    """
+    Checks whether a feature or capability is documented anywhere in the knowledge base.
+    If not found in the specified region, automatically checks all other regions.
+    """
+    searcher = KnowledgeSearcher(graphiti_client)
+    results: list[SearchResult] = await searcher.search(
+        feature_description,
+        region=region,
+        lifecycle_stage=lifecycle_stage,
+    )
+
+    in_requested_region = any(r.region == region for r in results) if region else True
+    cross_region_results = [r for r in results if r.region != region] if region else []
+
+    cross_region_note = None
+    if region and not in_requested_region and cross_region_results:
+        top = cross_region_results[0]
+        stage_str = f" ({top.lifecycle_stage})" if top.lifecycle_stage and top.lifecycle_stage != "unknown" else ""
+        cross_region_note = (
+            f"Not documented in {region}, but found in {top.region}{stage_str}"
+        )
+
+    return {
+        "found": bool(results),
+        "in_requested_region": in_requested_region,
+        "results": [r.__dict__ for r in results],
+        "cross_region_note": cross_region_note,
+    }

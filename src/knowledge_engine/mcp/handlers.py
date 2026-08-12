@@ -916,6 +916,7 @@ async def ingest_document(
     file_path: str,
     region: str | None = None,
     lifecycle_stage: str | None = None,
+    source_context: dict[str, str] | None = None,
     force: bool = False,
     use_llm_blurbs: bool = True,
     known_regions: Sequence[str] | None = None,
@@ -948,10 +949,13 @@ async def ingest_document(
             file_path=path,
             region=region,
             lifecycle_stage=lifecycle_stage,
+            source_context=source_context,
             graphiti_client=graphiti,
             use_llm_blurbs=use_llm_blurbs,
             force=force,
         )
+        final_stage = episodes[0].metadata.gl_agl_stage if episodes else lifecycle_stage
+        final_ctx = episodes[0].metadata.source_context if episodes else source_context
         return IngestDocumentResponse(
             source_document_id=path.name,
             file_path=str(path),
@@ -959,7 +963,8 @@ async def ingest_document(
             extractable_episodes=len(episodes),
             skipped_episodes=0,
             region=region or "GLOBAL",
-            lifecycle_stage=lifecycle_stage or "FINAL",
+            lifecycle_stage=final_stage,
+            source_context=final_ctx,
             already_ingested=len(episodes) == 0 and not force,
         )
     except Exception as exc:  # noqa: BLE001

@@ -54,7 +54,7 @@ def parse_edge_attributes(edge: Any) -> dict[str, Any]:
 
     return {
         "source_document_id": attrs.get("source_document_id", "unknown-document"),
-        "lifecycle_stage": attrs.get("lifecycle_stage", "unknown"),
+        "lifecycle_stage": attrs.get("lifecycle_stage", None),
         "page_range": attrs.get("page_range", None),
     }
 
@@ -69,18 +69,20 @@ def build_episode_kwargs(
     source_document_id = _get_value(metadata, "source_document_id", "unknown-document")
     source_filename = _get_value(metadata, "source_filename", "unknown-source")
     region = _get_value(metadata, "region", "unknown")
-    lifecycle_stage = _get_value(metadata, "lifecycle_stage", "unknown")
+    lifecycle_stage = _get_value(metadata, "lifecycle_stage", None)
     section_path = _get_value(metadata, "section_path", _get_value(segment, "section_path", "unknown section"))
     page_range = _get_value(metadata, "page_range", _get_value(segment, "page_range", None))
     content_type = _get_value(metadata, "content_type", _get_value(segment, "content_type", "text"))
     segment_id = _get_value(segment, "segment_id", _get_value(segment, "id", "segment"))
+
+    lifecycle_str = f" | lifecycle={lifecycle_stage}" if lifecycle_stage and lifecycle_stage != "unknown" else ""
 
     return {
         "name": f"{source_document_id}:{segment_id}",
         "episode_body": body,
         "source": EpisodeType.text,
         "source_description": (
-            f"{source_filename} | region={region} | lifecycle={lifecycle_stage} | "
+            f"{source_filename} | region={region}{lifecycle_str} | "
             f"section={section_path} | {_format_page_range(page_range)} | type={content_type}"
         ),
         "reference_time": reference_time,

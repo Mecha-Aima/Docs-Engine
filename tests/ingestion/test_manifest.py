@@ -14,7 +14,7 @@ def test_manifest_entry_defaults():
         timestamp="2026-08-09T12:00:00Z"
     )
     assert entry.region == "GLOBAL"
-    assert entry.lifecycle_stage == "FINAL"
+    assert entry.lifecycle_stage is None
     assert entry.extra == {}
 
 def test_manifest_entry_custom_fields():

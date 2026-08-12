@@ -62,6 +62,22 @@ def test_episode_name_identifies_region_stage_and_location() -> None:
     assert "4. Sensors > 4.2 Thresholds" in name
 
 
+def test_provenance_with_none_lifecycle() -> None:
+    prov = make(lifecycle_stage=None)
+    assert prov.lifecycle_stage is None
+    assert prov.citation() == "MY_GoLive_Spec.pdf | MY | 4. Sensors > 4.2 Thresholds | pp.18-19 | 2025-03-14"
+    assert prov.episode_name() == "MY_GoLive_Spec.pdf [MY] 4. Sensors > 4.2 Thresholds"
+
+
+def test_provenance_with_source_context() -> None:
+    prov = make(lifecycle_stage=None, source_context={"document_status": "draft"})
+    assert prov.source_context == {"document_status": "draft"}
+    assert prov.lifecycle_stage is None
+    decoded = decode_provenance(encode_provenance(prov))
+    assert decoded is not None
+    assert decoded.source_context == {"document_status": "draft"}
+
+
 @pytest.mark.parametrize(
     "value",
     [

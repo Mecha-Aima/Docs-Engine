@@ -75,23 +75,24 @@ async def test_search_facts_accepts_the_documented_arguments() -> None:
 
 async def test_add_episode_requires_full_provenance() -> None:
     # The point of the write tool: you cannot put a fact in the graph without
-    # saying where it came from.
+    # saying where it came from. Region and source doc provenance are mandatory.
     tools = {tool.name: tool for tool in await mcp.list_tools()}
     required = set(tools["add_episode"].input_schema["required"])
 
     assert {
         "content",
         "region",
-        "lifecycle_stage",
         "source_document_id",
         "source_filename",
     } <= required
+    assert "lifecycle_stage" not in required
 
 
-async def test_lifecycle_stage_is_constrained_to_gl_or_agl() -> None:
+async def test_lifecycle_stage_is_optional_in_add_episode() -> None:
     tools = {tool.name: tool for tool in await mcp.list_tools()}
-    prop = tools["add_episode"].input_schema["properties"]["lifecycle_stage"]
-    assert set(prop["enum"]) == {"GL", "AGL"}
+    props = tools["add_episode"].input_schema["properties"]
+    assert "lifecycle_stage" in props
+    assert "source_context" in props
 
 
 @pytest.mark.parametrize("model", [FactResult, EntityResult, EpisodeResult])

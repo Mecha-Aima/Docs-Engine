@@ -297,7 +297,8 @@ class IngestDocumentResponse(_BaseResponse):
     extractable_episodes: int = 0
     skipped_episodes: int = 0
     region: str = ""
-    lifecycle_stage: str = ""
+    lifecycle_stage: str | None = None
+    source_context: dict[str, str] | None = None
     already_ingested: bool = False
 
 

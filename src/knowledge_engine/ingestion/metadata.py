@@ -37,7 +37,8 @@ class GLAGLStage(str, Enum):
 class MetadataTag:
     source_doc: str
     region: str = "GLOBAL"
-    gl_agl_stage: Union[GLAGLStage, str] = "FINAL"
+    gl_agl_stage: Optional[Union[GLAGLStage, str]] = None
+    source_context: Optional[dict[str, str]] = None
     timestamp: Optional[str] = None
     extra: Optional[dict[str, Any]] = None
 
@@ -46,6 +47,28 @@ class MetadataTag:
             self.timestamp = datetime.now(timezone.utc).isoformat()
         if self.extra is None:
             self.extra = {}
+        if self.source_context is not None:
+            if not isinstance(self.source_context, dict):
+                raise ValueError("source_context must be a dictionary")
+            cleaned_ctx: dict[str, str] = {}
+            for k, v in self.source_context.items():
+                if not isinstance(k, str) or not k.strip():
+                    raise ValueError("source_context keys must be non-empty strings")
+                cleaned_ctx[k] = str(v)
+            self.source_context = cleaned_ctx if cleaned_ctx else None
+
+        if self.gl_agl_stage is not None:
+            stage_str = (
+                self.gl_agl_stage.value
+                if isinstance(self.gl_agl_stage, Enum)
+                else str(self.gl_agl_stage)
+            ).strip()
+            self.gl_agl_stage = stage_str
+            if self.source_context is None:
+                self.source_context = {}
+            self.source_context["lifecycle_stage"] = stage_str
+        elif self.source_context and "lifecycle_stage" in self.source_context:
+            self.gl_agl_stage = self.source_context["lifecycle_stage"]
 
     def validate(self) -> None:
         if not self.region:
@@ -54,6 +77,17 @@ class MetadataTag:
             raise ValueError("MetadataTag.source_doc is required")
         if self.timestamp:
             datetime.fromisoformat(self.timestamp.replace("Z", "+00:00"))
+        if self.gl_agl_stage is not None:
+            stage_upper = str(self.gl_agl_stage).upper()
+            allowed = {"GL", "AGL", "FINAL", "DRAFT", "RELEASE", "REVIEW", "SOP"}
+            if stage_upper in allowed:
+                self.gl_agl_stage = stage_upper
+                if self.source_context and "lifecycle_stage" in self.source_context:
+                    self.source_context["lifecycle_stage"] = stage_upper
+            else:
+                raise ValueError(
+                    f"lifecycle_stage must be one of {sorted(list(allowed))}, got {self.gl_agl_stage!r}"
+                )
 
 
 @dataclass
@@ -73,24 +107,29 @@ class Episode:
         """
         Shape this into whatever `add_episode()` on Graphiti's client expects.
         """
-        stage = (
-            self.metadata.gl_agl_stage.value
-            if isinstance(self.metadata.gl_agl_stage, Enum)
-            else str(self.metadata.gl_agl_stage)
-        )
+        attrs: dict[str, Any] = {
+            "source_document_id": self.metadata.source_doc,
+            "region": self.metadata.region or "GLOBAL",
+            "segment_type": self.segment_type,
+            **(self.metadata.extra or {}),
+        }
+        if self.metadata.gl_agl_stage is not None:
+            stage = (
+                self.metadata.gl_agl_stage.value
+                if isinstance(self.metadata.gl_agl_stage, Enum)
+                else str(self.metadata.gl_agl_stage)
+            )
+            attrs["lifecycle_stage"] = stage
+        if self.metadata.source_context is not None:
+            attrs["source_context"] = self.metadata.source_context
+
         return {
             "name": self.episode_id,
             "episode_body": f"{self.blurb}\n\n{self.content}".strip(),
             "source": self.metadata.source_doc,
             "group_id": self.metadata.region or "GLOBAL",
             "reference_time": self.metadata.timestamp,
-            "attributes": {
-                "source_document_id": self.metadata.source_doc,
-                "lifecycle_stage": stage,
-                "region": self.metadata.region or "GLOBAL",
-                "segment_type": self.segment_type,
-                **(self.metadata.extra or {}),
-            },
+            "attributes": attrs,
         }
 
 
@@ -100,7 +139,8 @@ def build_episode(
     source_doc: str,
     blurb: str,
     region: str = "GLOBAL",
-    gl_agl_stage: Union[GLAGLStage, str] = "FINAL",
+    gl_agl_stage: Optional[Union[GLAGLStage, str]] = None,
+    source_context: Optional[dict[str, str]] = None,
     timestamp: Optional[str] = None,
     extra: Optional[dict[str, Any]] = None,
 ) -> Episode:
@@ -108,6 +148,7 @@ def build_episode(
     tag = MetadataTag(
         region=region,
         gl_agl_stage=gl_agl_stage,
+        source_context=source_context,
         source_doc=source_doc,
         timestamp=timestamp or datetime.now(timezone.utc).isoformat(),
         extra=extra or {},
@@ -132,7 +173,8 @@ def build_episodes(
     source_doc: str,
     blurbs_by_segment_id: dict,
     region: str = "GLOBAL",
-    gl_agl_stage: Union[GLAGLStage, str] = "FINAL",
+    gl_agl_stage: Optional[Union[GLAGLStage, str]] = None,
+    source_context: Optional[dict[str, str]] = None,
     extra: Optional[dict[str, Any]] = None,
 ) -> list[Episode]:
     """Batch version — one blurb per segment_id, produced by blurbs/blurb_generator.py."""
@@ -144,6 +186,7 @@ def build_episodes(
                 seg,
                 region=region,
                 gl_agl_stage=gl_agl_stage,
+                source_context=source_context,
                 source_doc=source_doc,
                 blurb=blurb,
                 extra=extra,
@@ -157,7 +200,8 @@ class GraphitiMetadata(BaseModel):
     Represents the metadata schema required for Graphiti add_episode() submission.
     """
     group_id: str = Field("GLOBAL", description="The region code identifying the Graphiti group_id.")
-    lifecycle_stage: str = Field("FINAL", description="Lifecycle stage or version tag of the document.")
+    lifecycle_stage: Optional[str] = Field(None, description="Lifecycle stage or version tag of the document.")
+    source_context: Optional[dict[str, str]] = Field(None, description="Extensible source metadata tags.")
     source_path: str = Field(..., description="Path or identifier of the source document.")
     file_hash: str = Field(..., description="SHA-256 integrity hash of the document.")
     timestamp: str = Field(..., description="ISO 8601 timestamp of document intake.")
@@ -167,11 +211,15 @@ class GraphitiMetadata(BaseModel):
         """
         Exports the schema as a plain dictionary for add_episode() metadata payload.
         """
-        return {
+        data: Dict[str, Any] = {
             "group_id": self.group_id,
-            "lifecycle_stage": self.lifecycle_stage,
             "source_path": self.source_path,
             "file_hash": self.file_hash,
             "timestamp": self.timestamp,
             **self.extra,
         }
+        if self.lifecycle_stage is not None:
+            data["lifecycle_stage"] = self.lifecycle_stage
+        if self.source_context is not None:
+            data["source_context"] = self.source_context
+        return data

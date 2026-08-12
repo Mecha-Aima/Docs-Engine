@@ -108,7 +108,8 @@ class SearchResult:
     source_document_id — Originating document (from edge.attributes or
                          parsed from source_description if attributes empty).
     region             — The group_id this edge belongs to (e.g. "AU").
-    lifecycle_stage    — "GL", "AGL", "DRAFT", … or "unknown".
+    lifecycle_stage    — "GL", "AGL", "DRAFT", … or None if omitted.
+    source_context     — Extensible key-value source metadata dictionary or None.
     page_range         — (start, end) page tuple or None if unavailable.
     relevance_score    — Weighted RRF score; higher = better match.
     is_cross_region    — True when the result came from a region different
@@ -118,10 +119,11 @@ class SearchResult:
     text: str
     source_document_id: str
     region: str
-    lifecycle_stage: str
-    page_range: tuple[int, int] | None
-    relevance_score: float
-    is_cross_region: bool
+    lifecycle_stage: str | None = None
+    source_context: dict[str, str] | None = None
+    page_range: tuple[int, int] | None = None
+    relevance_score: float = 0.0
+    is_cross_region: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -165,8 +167,6 @@ class KnowledgeSearcher:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-
-
 
     @staticmethod
     def _expand_lexical_query(query: str, alias_map: dict[str, str]) -> str:
@@ -218,11 +218,20 @@ class KnowledgeSearcher:
     def _edge_to_result(edge, score: float, is_cross_region: bool) -> SearchResult:
         """Convert a raw EntityEdge + fused score into a SearchResult."""
         attrs = getattr(edge, "attributes", {}) or {}
+        from knowledge_engine.mcp.provenance import decode_provenance
+        source_desc = getattr(edge, "source_description", None)
+        prov = decode_provenance(source_desc) if source_desc else None
+
+        lifecycle_stage = prov.lifecycle_stage if prov else attrs.get("lifecycle_stage")
+        source_context = prov.source_context if prov else attrs.get("source_context")
+        doc_id = prov.source_document_id if prov else attrs.get("source_document_id", "unknown-document")
+
         return SearchResult(
             text=getattr(edge, "fact", None) or getattr(edge, "name", "unknown fact"),
-            source_document_id=attrs.get("source_document_id", "unknown-document"),
-            region=edge.group_id,
-            lifecycle_stage=attrs.get("lifecycle_stage", "unknown"),
+            source_document_id=doc_id,
+            region=getattr(edge, "group_id", None) or (prov.region if prov else "GLOBAL"),
+            lifecycle_stage=lifecycle_stage,
+            source_context=source_context,
             page_range=attrs.get("page_range", None),
             relevance_score=score,
             is_cross_region=is_cross_region,
@@ -237,6 +246,7 @@ class KnowledgeSearcher:
         query: str,
         region: str | None = None,
         max_results: int | None = None,
+        lifecycle_stage: str | None = None,
     ) -> list[SearchResult]:
         """
         Hybrid search: BM25 (lexical, alias-expanded) + cosine (semantic),
@@ -252,10 +262,12 @@ class KnowledgeSearcher:
 
         Parameters
         ----------
-        query       : Natural-language or keyword question.
-        region      : Limit search to this region code (e.g. "AU"). None →
-                      search all known regions simultaneously.
-        max_results : Cap on returned results. None → return all fused results.
+        query           : Natural-language or keyword question.
+        region          : Limit search to this region code (e.g. "AU"). None →
+                          search all known regions simultaneously.
+        max_results     : Cap on returned results. None → return all fused results.
+        lifecycle_stage : Filter by specific lifecycle stage (e.g. "GL"). None →
+                          search across both lifecycle-neutral and lifecycle-tagged evidence.
 
         Returns
         -------
@@ -329,8 +341,14 @@ class KnowledgeSearcher:
         )
 
         # --- Map fused UUIDs back to SearchResult objects ---
-        return [
+        results = [
             self._edge_to_result(edge_map[item.uuid], item.score, is_cross_region)
             for item in fused
             if item.uuid in edge_map
         ]
+
+        if lifecycle_stage:
+            target_stage = lifecycle_stage.strip().upper()
+            results = [r for r in results if r.lifecycle_stage and r.lifecycle_stage.upper() == target_stage]
+
+        return results
