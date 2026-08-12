@@ -412,11 +412,26 @@ def main(argv: list[str] | None = None) -> int:
 
     # stdout is the MCP wire on stdio transport — any stray print corrupts the
     # protocol stream. Send all logging to stderr.
+    #
+    # `force=True` is required, not tidiness. Importing the mcp SDK pulls in
+    # rich, which installs its own root handler; a plain basicConfig() is a
+    # no-op once a handler exists, so --log-level was silently ignored and the
+    # server emitted rich-formatted INFO on every client connection.
+    level = getattr(logging, args.log_level)
     logging.basicConfig(
-        level=getattr(logging, args.log_level),
+        level=level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
+        force=True,
     )
+    logging.getLogger().setLevel(level)
+
+    # Third-party loggers that are informative when debugging and pure noise
+    # otherwise. graphiti_core logs one line per index on every startup, and
+    # httpx logs a line per embedding request during a search.
+    if level > logging.DEBUG:
+        for noisy in ("graphiti_core", "httpx", "httpcore", "openai", "neo4j", "posthog"):
+            logging.getLogger(noisy).setLevel(max(level, logging.WARNING))
 
     # Fail loudly and early on missing configuration, before the event loop
     # starts and errors get buried in transport noise.
