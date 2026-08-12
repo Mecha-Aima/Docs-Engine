@@ -121,7 +121,8 @@ ResponseError: Invalid graph operation on empty key
 
 Depending on where it lands this surfaces as that error or as
 `ConnectionError: Connection closed by server`, and because the connection is shared it
-can take neighbouring queries down with it. With `KNOWN_REGIONS=AU,MY,UK,IN` and nothing
+can take neighbouring queries down with it. With `KNOWN_REGIONS=AU,MY,UK,IND` and nothing
+
 ingested for IN, *every cross-region search fails* — the single most important query the
 product makes.
 

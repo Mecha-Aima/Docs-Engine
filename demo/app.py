@@ -222,10 +222,37 @@ def api_stream(run_id: str):
             time.sleep(0.5)
     return Response(generate(), mimetype="text/event-stream")
 
-async def _fetch_db_graph():
+# Default region to visualize when the caller doesn't specify one. FalkorDB
+# stores each Graphiti group_id/region as its own separate graph, not a
+# property filter (see README.md "Regions are separate graphs on
+# FalkorDB") -- querying client.driver directly hits whatever database it
+# happens to be bound to (FALKORDB_DATABASE, "default_db" by default),
+# which is a distinct, normally-empty graph from any real ingested region.
+DEFAULT_VISUALIZE_REGION = "MY"
+
+
+async def _fetch_db_graph(region: str | None = None):
+    from knowledge_engine.mcp.handlers import _driver_for_region
+
     client = get_graphiti_client()
-    nodes_res = await client.driver.execute_query("MATCH (n) RETURN n LIMIT 200")
-    edges_res = await client.driver.execute_query("MATCH (a)-[r]->(b) RETURN a, r, b LIMIT 400")
+    driver = await _driver_for_region(client, region or DEFAULT_VISUALIZE_REGION)
+    # The nodes and edges queries below are independent -- Cypher's LIMIT with
+    # no ORDER BY returns an arbitrary subset, so if either cap is hit before
+    # the other, a node can end up in the node set while its own real edges
+    # got cut from the edges set. The visualization then shows it as
+    # disconnected even though it isn't. Caps here (2000/4000) are sized to
+    # comfortably clear the actual current graph (284 nodes, 611 edges as of
+    # this comment), not a hardcoded fit to today's dataset -- if the graph
+    # grows past these, the same truncation artifact returns and these caps
+    # need raising again (or the query needs to derive nodes from edges
+    # instead of sampling both independently).
+    # Entity nodes + RELATES_TO edges only -- Episodic nodes (one per ingested
+    # segment) and their MENTIONS edges to entities are provenance plumbing,
+    # not part of the knowledge graph a viewer wants to see.
+    nodes_res = await driver.execute_query("MATCH (n:Entity) RETURN n LIMIT 2000")
+    edges_res = await driver.execute_query(
+        "MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity) RETURN a, r, b LIMIT 4000"
+    )
     nodes_records = nodes_res[0] if nodes_res else []
     edges_records = edges_res[0] if edges_res else []
     return db_graph_to_vis_network_data(nodes_records, edges_records)
@@ -234,6 +261,7 @@ async def _fetch_db_graph():
 def api_graph():
     """Returns live nodes & edges directly from FalkorDB / Graphiti database or current run results."""
     run_id = request.args.get("run_id")
+    region = request.args.get("region")
     if run_id and run_id in _run_results:
         result = _run_results[run_id]
         if result.get("type") == "episodes":
@@ -296,7 +324,7 @@ def api_graph():
                 return jsonify({"nodes": nodes, "edges": edges})
 
     try:
-        graph_data = run_async(_fetch_db_graph())
+        graph_data = run_async(_fetch_db_graph(region))
         return jsonify(graph_data)
     except Exception as e:
         logging.error(f"[Demo] Graph query warning: {e}", exc_info=True)

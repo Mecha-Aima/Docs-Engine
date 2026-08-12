@@ -179,6 +179,16 @@ class LayoutSegmenter:
         # TextItems (one per inline-format run). Recombine them conservatively.
         segments = self._merge_fragmented_paragraphs(segments)
 
+        # --- pass 2.6: merge short list-item labels into their sub-details ---
+        # A pattern like "- Session 1: Closed Session (Part 1)" followed by a
+        # nested "- Duration: 15 minutes" / "- Attendees: ..." sub-list is two
+        # segments at DIFFERENT levels, so pass 2.5 above (same-level only)
+        # correctly leaves them separate. If the label segment is short, it
+        # gets dropped entirely by should_skip_extraction() downstream --
+        # taking with it the only signal that the detail segment is "about
+        # Session 1" specifically. See LayoutSegmenter._merge_short_list_item_headers.
+        segments = self._merge_short_list_item_headers(segments)
+
         # --- pass 3: link footnote markers to the segments that cite them ---
         self._link_footnotes(doc, segments)
 
@@ -316,6 +326,56 @@ class LayoutSegmenter:
         # re-assign order_index after merging so reading order stays contiguous
         for i, seg in enumerate(merged):
             seg.order_index = i
+        return merged
+
+    def _merge_short_list_item_headers(self, segments: list[Segment]) -> list[Segment]:
+        """
+        Merge a short list-item that functions as an inline label (e.g.
+        "Session 1: Closed Session (Part 1)") into the deeper-nested
+        list-item segment that immediately follows it (e.g. "Duration: 15
+        minutes Attendees: GitLab Board of Directors").
+
+        Docling represents a labeled list item's own sub-bullets as separate
+        segments one or more levels deeper. should_skip_extraction() drops
+        short segments on length alone, and a list-item label isn't tagged
+        SegmentType.HEADING, so it isn't carried forward as section context
+        either -- a short label gets silently dropped, taking with it the
+        only signal that the following detail segment is about it
+        specifically. Extraction then sees the detail in isolation and
+        correctly declines to guess what it's attached to, rather than
+        fabricating an attribution -- so the fix belongs here, not in
+        extraction or retrieval.
+
+        Narrowly scoped: only merges a genuinely short (<80 char) list_item
+        into an immediately-following, strictly-deeper-level segment. True
+        HEADING-type segments are untouched -- they're already carried as
+        section context via current_heading elsewhere in the pipeline.
+        """
+        if not segments:
+            return segments
+
+        merged: list[Segment] = []
+        i = 0
+        while i < len(segments):
+            seg = segments[i]
+            nxt = segments[i + 1] if i + 1 < len(segments) else None
+            if (
+                nxt is not None
+                and seg.segment_type == SegmentType.PARAGRAPH
+                and seg.docling_label == "list_item"
+                and nxt.level > seg.level
+                and seg.caption_of is None
+                and nxt.caption_of is None
+                and len(seg.text.strip()) < 80
+            ):
+                nxt.text = f"{seg.text.strip()} - {nxt.text.strip()}".strip()
+                i += 1  # drop seg; nxt now carries seg's identifying text
+                continue
+            merged.append(seg)
+            i += 1
+
+        for idx, seg in enumerate(merged):
+            seg.order_index = idx
         return merged
 
     @staticmethod

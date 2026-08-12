@@ -53,6 +53,7 @@ from graphiti_core.search.search_config import (
 )
 
 from knowledge_engine.config import get_settings
+from knowledge_engine.mcp.provenance import decode_provenance
 from knowledge_engine.retrieval.fusion import Signal, SignalWeights, weighted_rrf
 from knowledge_engine.retrieval.traversal import apply_hop_limit
 from knowledge_engine.retrieval.tuning import load_weights
@@ -215,27 +216,84 @@ class KnowledgeSearcher:
         return edge_map, uuids
 
     @staticmethod
-    def _edge_to_result(edge, score: float, is_cross_region: bool) -> SearchResult:
-        """Convert a raw EntityEdge + fused score into a SearchResult."""
-        attrs = getattr(edge, "attributes", {}) or {}
-        from knowledge_engine.mcp.provenance import decode_provenance
-        source_desc = getattr(edge, "source_description", None)
-        prov = decode_provenance(source_desc) if source_desc else None
+    def _edge_to_result(
+        edge, score: float, is_cross_region: bool, episodes_by_uuid: dict[str, object]
+    ) -> SearchResult:
+        """
+        Convert a raw EntityEdge + fused score into a SearchResult.
 
-        lifecycle_stage = prov.lifecycle_stage if prov else attrs.get("lifecycle_stage")
-        source_context = prov.source_context if prov else attrs.get("source_context")
-        doc_id = prov.source_document_id if prov else attrs.get("source_document_id", "unknown-document")
+        Provenance is not stored in edge.attributes -- ingestion (pipeline.py)
+        encodes it as a JSON Provenance blob in the source episode's
+        source_description, the same convention mcp/handlers.py already reads
+        via decode_provenance(). An edge references its source episode(s) via
+        edge.episodes (a list of UUIDs); episodes_by_uuid is the pre-fetched
+        batch lookup built by _fetch_source_episodes(). Falls back to
+        attributes for any pre-existing data that predates this convention.
+        """
+        attrs = getattr(edge, "attributes", {}) or {}
+        source_document_id = attrs.get("source_document_id", "unknown-document")
+        lifecycle_stage = attrs.get("lifecycle_stage")
+        source_context = attrs.get("source_context")
+        page_range = attrs.get("page_range", None)
+        region = getattr(edge, "group_id", None) or "GLOBAL"
+
+        for episode_uuid in getattr(edge, "episodes", None) or []:
+            episode = episodes_by_uuid.get(episode_uuid)
+            if episode is None:
+                continue
+            prov = decode_provenance(getattr(episode, "source_description", None))
+            if prov is not None:
+                source_document_id = prov.source_document_id
+                lifecycle_stage = prov.lifecycle_stage
+                source_context = prov.source_context
+                if not getattr(edge, "group_id", None):
+                    region = prov.region
+                if prov.page_start is not None:
+                    page_range = (prov.page_start, prov.page_end or prov.page_start)
+                break
 
         return SearchResult(
             text=getattr(edge, "fact", None) or getattr(edge, "name", "unknown fact"),
-            source_document_id=doc_id,
-            region=getattr(edge, "group_id", None) or (prov.region if prov else "GLOBAL"),
+            source_document_id=source_document_id,
+            region=region,
             lifecycle_stage=lifecycle_stage,
             source_context=source_context,
-            page_range=attrs.get("page_range", None),
+            page_range=page_range,
             relevance_score=score,
             is_cross_region=is_cross_region,
         )
+
+    async def _fetch_source_episodes(self, edges) -> dict[str, object]:
+        """
+        Batch-fetch the episodes referenced by a set of edges, grouped by
+        region (an episode only exists in its own region's graph on
+        FalkorDB), mirroring mcp/handlers.py::_fetch_episodes_by_uuid(). A
+        single read query per region for already-stored data -- no LLM
+        calls, no per-item failure risk to isolate.
+        """
+        from graphiti_core.nodes import EpisodicNode
+
+        from knowledge_engine.mcp.handlers import _driver_for_region
+
+        uuids_by_region: dict[str | None, list[str]] = {}
+        for edge in edges:
+            region = getattr(edge, "group_id", None)
+            uuids_by_region.setdefault(region, []).extend(getattr(edge, "episodes", None) or [])
+
+        found: dict[str, object] = {}
+        for region, uuids in uuids_by_region.items():
+            unique = list(dict.fromkeys(u for u in uuids if u))
+            if not unique:
+                continue
+            driver = await _driver_for_region(self.graphiti_client, region)
+            try:
+                episodes = await EpisodicNode.get_by_uuids(driver, unique)
+            except Exception:
+                logger.warning("Episode fetch failed for region %s", region, exc_info=True)
+                continue
+            for episode in episodes:
+                found[episode.uuid] = episode
+        return found
 
     # ------------------------------------------------------------------
     # Public API
@@ -341,8 +399,10 @@ class KnowledgeSearcher:
         )
 
         # --- Map fused UUIDs back to SearchResult objects ---
+        result_edges = [edge_map[item.uuid] for item in fused if item.uuid in edge_map]
+        episodes_by_uuid = await self._fetch_source_episodes(result_edges)
         results = [
-            self._edge_to_result(edge_map[item.uuid], item.score, is_cross_region)
+            self._edge_to_result(edge_map[item.uuid], item.score, is_cross_region, episodes_by_uuid)
             for item in fused
             if item.uuid in edge_map
         ]
