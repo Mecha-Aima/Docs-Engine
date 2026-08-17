@@ -224,8 +224,17 @@
             cursor: pointer;
         }
 
+        /* Must track the light palette above. This was hardcoded to #17171b
+           (near-black) from an earlier dark-themed revision of this page, so
+           every dropdown rendered as a black panel against the light UI. */
         select option {
-            background-color: #17171b;
+            background-color: var(--surface-1);
+            color: var(--text-primary);
+        }
+
+        select option:checked,
+        select option:hover {
+            background-color: var(--accent-wash);
             color: var(--text-primary);
         }
 
@@ -625,6 +634,9 @@
 
         .qa-row input[type="text"] { flex: 1; }
         .qa-row select { max-width: 165px; }
+        .qa-row-secondary { margin-top: -0.65rem; }
+        .qa-row-secondary select { max-width: 220px; }
+        .qa-row-secondary input[type="text"] { flex: 1; min-width: 140px; }
 
         #query-answer-card {
             background: var(--success-wash);
@@ -760,8 +772,13 @@
                 <div class="drop-icon">↑</div>
                 <div class="drop-title">Upload document(s)</div>
                 <div class="drop-sub">.md, .pdf, .docx, .txt — click or drag &amp; drop to run batch ingestion</div>
-                <input type="file" id="file-upload-input" style="display: none;" accept=".md,.pdf,.docx,.txt" multiple onchange="handleFileUpload(this.files)">
             </div>
+            <!-- Deliberately a sibling of #drop-zone, not a child. Nested, the
+                 programmatic input.click() dispatches a click that bubbles back
+                 up to #drop-zone's onclick, which calls input.click() again --
+                 unbounded recursion ending in "Maximum call stack size
+                 exceeded". -->
+            <input type="file" id="file-upload-input" style="display: none;" accept=".md,.pdf,.docx,.txt" multiple onchange="handleFileUpload(this.files)">
 
             <div class="divider-row">
                 <div class="line"></div>
@@ -855,7 +872,7 @@
     <div class="card">
         <h2 class="card-title"><span class="dot"></span>Knowledge Retrieval &amp; Q&amp;A</h2>
         <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.25rem;">
-            Query ingested graph facts using hybrid BM25 + cosine vector search with hop-bounded BFS traversal.
+            Query ingested graph facts using hybrid BM25 + cosine vector search. GraphRAG mode adds hop-bounded traversal through related entities; Standard RAG fuses the direct hits only.
         </div>
 
         <div class="qa-row">
@@ -869,6 +886,17 @@
                 <option value="EU">EU (Europe)</option>
             </select>
             <button id="query-btn" onclick="runQuery()">Search Graph →</button>
+        </div>
+
+        <div class="qa-row qa-row-secondary">
+            <select id="query-mode" title="Retrieval mode">
+                <option value="graphrag">GraphRAG (graph traversal)</option>
+                <option value="rag">Standard RAG (no traversal)</option>
+            </select>
+            <select id="query-model" title="Model (from provider's loaded/available models)">
+                <option value="">Default model</option>
+            </select>
+            <input type="text" id="query-model-custom" placeholder="…or type an exact model id to override">
         </div>
 
         <div id="query-output" class="hidden" style="display: flex; flex-direction: column; gap: 1.25rem;">
@@ -889,6 +917,34 @@
 </div>
 
 <script>
+    const DEMO_API_BASE_URL = {{ api_base_url|tojson }};
+
+    function apiUrl(path) {
+        const base = (DEMO_API_BASE_URL || window.location.origin || "").replace(/\/+$/, "");
+        const suffix = path.startsWith("/") ? path : `/${path}`;
+        return `${base}${suffix}`;
+    }
+
+    async function parseJsonResponse(response) {
+        const text = await response.text();
+        let data = {};
+        if (text) {
+            try {
+                data = JSON.parse(text);
+            } catch (err) {
+                throw new Error(`HTTP ${response.status}: ${text.slice(0, 500)}`);
+            }
+        }
+
+        if (!response.ok) {
+            throw new Error(data.error || `HTTP ${response.status}`);
+        }
+        if (data && data.error) {
+            throw new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error));
+        }
+        return data;
+    }
+
     let network = null;
     let allNodes = null;
     let originalData = null;
@@ -899,6 +955,11 @@
         if (!q) return;
 
         const region = document.getElementById('query-region').value;
+        const mode = document.getElementById('query-mode').value;
+        const customModel = document.getElementById('query-model-custom').value.trim();
+        const pickedModel = document.getElementById('query-model').value;
+        const model = customModel || pickedModel || null;
+
         const btn = document.getElementById('query-btn');
         btn.disabled = true;
         btn.textContent = 'Searching…';
@@ -908,12 +969,12 @@
         document.getElementById('query-answer-text').textContent = 'Searching the knowledge graph and synthesizing an answer…';
         document.getElementById('query-facts-list').innerHTML = '<div style="color: var(--text-tertiary); font-size: 0.85rem;">Retrieving graph facts…</div>';
 
-        fetch('/api/query', {
+        fetch(apiUrl('/api/query'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ query: q, region: region })
+            body: JSON.stringify({ query: q, region: region, mode: mode, model: model })
         })
-        .then(r => r.json())
+        .then(parseJsonResponse)
         .then(data => {
             btn.disabled = false;
             btn.textContent = 'Search Graph →';
@@ -975,8 +1036,24 @@
         submit: "Extracting & writing to FalkorDB…"
     };
 
-    fetch('/api/sample_docs')
-        .then(r => r.json())
+    fetch(apiUrl('/api/models'))
+        .then(parseJsonResponse)
+        .then(data => {
+            const select = document.getElementById('query-model');
+            (data.models || []).forEach(id => {
+                const opt = document.createElement('option');
+                opt.value = id;
+                opt.textContent = id === data.current ? `${id} (current default)` : id;
+                select.appendChild(opt);
+            });
+            // No models discovered (e.g. a provider without a /v1/models
+            // listing, such as Anthropic) is expected, not an error -- the
+            // free-text field next to this dropdown is the real fallback.
+        })
+        .catch(() => {});
+
+    fetch(apiUrl('/api/sample_docs'))
+        .then(parseJsonResponse)
         .then(data => {
             const select = document.getElementById('sample-select');
             data.forEach(f => {
@@ -1017,43 +1094,65 @@
         btn.disabled = true;
         btn.textContent = 'Uploading…';
 
-        const fileNames = files.map(f => f.name).join(', ');
-        document.getElementById('filepath').value = files.length > 1 ? `[Batch Upload ${files.length} Files] ${fileNames}` : `[Uploaded] ${files[0].name}`;
-
-        document.getElementById('graph-toolbar').classList.add('hidden');
-        document.getElementById('details-panel').classList.add('hidden');
-        document.getElementById('empty-state').classList.remove('hidden');
-        document.getElementById('graph-stats').innerHTML = `Uploading ${files.length} document(s) &amp; initializing batch pipeline…`;
-
-        if (network) {
-            network.destroy();
-            network = null;
-        }
-
-        resetPipeline();
-
-        fetch('/api/upload', {
+        // Fire the upload BEFORE touching any presentation state. When the
+        // DOM updates ran first, any exception among them aborted the
+        // function before fetch() was ever reached -- the button sat on
+        // "Uploading…" forever while the server logged nothing at all,
+        // because no request was ever sent. Cosmetic updates must never be
+        // able to block the actual work.
+        console.log('[Demo] POST /api/upload', files.map(f => f.name));
+        const uploadRequest = fetch(apiUrl('/api/upload'), {
             method: 'POST',
             body: formData
-        })
-        .then(r => r.json())
+        }).then(parseJsonResponse);
+
+        // Selecting the same file twice in a row otherwise fires no change
+        // event at all, so a retry after a failure silently did nothing.
+        const input = document.getElementById('file-upload-input');
+        if (input) input.value = '';
+
+        try {
+            const fileNames = files.map(f => f.name).join(', ');
+            document.getElementById('filepath').value = files.length > 1 ? `[Batch Upload ${files.length} Files] ${fileNames}` : `[Uploaded] ${files[0].name}`;
+
+            document.getElementById('graph-toolbar').classList.add('hidden');
+            document.getElementById('details-panel').classList.add('hidden');
+            document.getElementById('empty-state').classList.remove('hidden');
+            document.getElementById('graph-stats').innerHTML = `Uploading ${files.length} document(s) &amp; initializing batch pipeline…`;
+
+            if (network) {
+                network.destroy();
+                network = null;
+            }
+
+            resetPipeline();
+        } catch (uiErr) {
+            console.error('[Demo] UI update failed (upload still in flight):', uiErr);
+        }
+
+        uploadRequest
         .then(data => {
             if (data.error) {
-                alert(data.error);
-                btn.disabled = false;
-                btn.textContent = 'Run Pipeline →';
+                showUploadError(btn, data.error);
                 return;
             }
             if (data.paths) {
                 lastUploadedPaths = data.paths;
             }
+            btn.textContent = 'Running…';
             startSSE(data.run_id, btn);
         })
         .catch(err => {
-            console.error(err);
-            btn.disabled = false;
-            btn.textContent = 'Run Pipeline →';
+            console.error('[Demo] Upload failed:', err);
+            showUploadError(btn, err && err.message ? err.message : String(err));
         });
+    }
+
+    function showUploadError(btn, message) {
+        btn.disabled = false;
+        btn.textContent = 'Retry';
+        const stats = document.getElementById('graph-stats');
+        if (stats) stats.textContent = `Upload failed: ${message}`;
     }
 
     function resetPipeline() {
@@ -1115,42 +1214,57 @@
         btn.disabled = true;
         btn.textContent = 'Running…';
 
-        document.getElementById('graph-toolbar').classList.add('hidden');
-        document.getElementById('details-panel').classList.add('hidden');
-        document.getElementById('empty-state').classList.remove('hidden');
-        document.getElementById('graph-stats').innerHTML = 'Pipeline running…';
-
-        if (network) {
-            network.destroy();
-            network = null;
-        }
-
-        resetPipeline();
-
-        fetch('/api/run', {
+        // Same ordering rule as handleFileUpload: issue the request before
+        // any presentation updates, so a DOM failure can never silently
+        // prevent the run from starting.
+        console.log('[Demo] POST /api/run', payload);
+        const runRequest = fetch(apiUrl('/api/run'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload)
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.error) {
-                alert(data.error);
-                btn.disabled = false;
-                btn.textContent = 'Run Pipeline →';
-                return;
+        }).then(parseJsonResponse);
+
+        try {
+            document.getElementById('graph-toolbar').classList.add('hidden');
+            document.getElementById('details-panel').classList.add('hidden');
+            document.getElementById('empty-state').classList.remove('hidden');
+            document.getElementById('graph-stats').innerHTML = 'Pipeline running…';
+
+            if (network) {
+                network.destroy();
+                network = null;
             }
+
+            resetPipeline();
+        } catch (uiErr) {
+            console.error('[Demo] UI update failed (run still in flight):', uiErr);
+        }
+
+        runRequest
+        .then(data => {
             startSSE(data.run_id, btn);
         })
         .catch(err => {
-            console.error(err);
-            btn.disabled = false;
-            btn.textContent = 'Run Pipeline →';
+            console.error('[Demo] Run failed:', err);
+            showUploadError(btn, err && err.message ? err.message : String(err));
         });
     }
 
     function startSSE(runId, btn) {
-        const source = new EventSource(`/api/stream/${runId}`);
+        const source = new EventSource(apiUrl(`/api/stream/${runId}`));
+
+        // Without this, a dropped/failed stream leaves EventSource silently
+        // retrying forever while the button sits on "Running…" -- and each
+        // retry holds one of the browser's ~6 per-origin connections, which
+        // is what previously wedged every later request to the app.
+        source.onerror = function() {
+            if (source.readyState === EventSource.CLOSED) {
+                btn.disabled = false;
+                btn.textContent = 'Retry';
+                document.getElementById('graph-stats').innerHTML =
+                    'Lost connection to the ingestion stream. Check the server log — ingestion may still be running.';
+            }
+        };
 
         source.onmessage = function(e) {
             const data = JSON.parse(e.data);
@@ -1174,10 +1288,13 @@
     }
 
     function loadGraph(runId = "") {
-        const url = runId ? `/api/graph?run_id=${runId}` : '/api/graph';
+        const url = runId ? apiUrl(`/api/graph?run_id=${runId}`) : apiUrl('/api/graph');
+        console.log('[Demo] GET', url);
         fetch(url)
-            .then(r => r.json())
+            .then(parseJsonResponse)
             .then(data => {
+                console.log('[Demo] graph payload:', data && data.nodes ? data.nodes.length : 0, 'nodes,',
+                            data && data.edges ? data.edges.length : 0, 'edges');
                 if (!data || !data.nodes || data.nodes.length === 0) {
                     document.getElementById('empty-state').classList.remove('hidden');
                     document.getElementById('graph-toolbar').classList.add('hidden');
@@ -1196,7 +1313,14 @@
 
                 const filepathVal = document.getElementById('filepath').value || 'document';
                 const filename = filepathVal.split('/').pop() || 'document';
-                document.getElementById('graph-stats').innerHTML = `Generated from: <span style="font-family: var(--font-mono); color: var(--text-primary);">${filename}</span><br>${data.nodes.length} nodes · ${data.edges.length} relationships`;
+                // Regions come from the run's own provenance, so the caption
+                // states which graph partition(s) are actually on screen
+                // rather than leaving the viewer to assume it's the upload.
+                const regions = [...new Set((data.nodes || [])
+                    .map(n => (n.properties || {}).region)
+                    .filter(Boolean))].sort();
+                const regionLabel = regions.length ? ` · regions: ${regions.join(', ')}` : '';
+                document.getElementById('graph-stats').innerHTML = `Generated from: <span style="font-family: var(--font-mono); color: var(--text-primary);">${filename}</span><br>${data.nodes.length} nodes · ${data.edges.length} relationships${regionLabel}`;
 
                 const container = document.getElementById('graph-container');
                 const graphData = {
@@ -1235,6 +1359,20 @@
                         if (rawEdge) showEdgeDetails(rawEdge, data.nodes);
                     }
                 });
+            })
+            // Without this the chain rejected silently as an unhandled promise
+            // rejection: the caption stayed on "Pipeline completed. Loading
+            // graph…" indefinitely with no error anywhere in the UI, which is
+            // indistinguishable from a request that never returns.
+            .catch(err => {
+                console.error('[Demo] loadGraph failed:', err);
+                const stats = document.getElementById('graph-stats');
+                if (stats) {
+                    stats.textContent =
+                        `Could not render the graph: ${err && err.message ? err.message : err}. ` +
+                        `The data is still in FalkorDB — query it in the Retrieval panel below.`;
+                }
+                document.getElementById('empty-state').classList.remove('hidden');
             });
     }
 

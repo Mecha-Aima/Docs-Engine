@@ -73,7 +73,7 @@ PROVENANCE_SCHEMA_VERSION = 1
 # provenance record from a human-written source description.
 PROVENANCE_MARKER = "ke_provenance"
 
-VALID_LIFECYCLE_STAGES = ("GL", "AGL")
+VALID_LIFECYCLE_STAGES = ("GL", "AGL", "DRAFT", "FINAL", "RELEASE", "REVIEW", "SOP")
 
 
 class Provenance(BaseModel):

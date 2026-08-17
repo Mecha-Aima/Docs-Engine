@@ -153,9 +153,15 @@ def test_should_never_skip_tables_figures_formulas_code() -> None:
 
 
 @pytest.mark.asyncio
-async def test_blurb_generator_bypasses_llm_for_skipped_segments() -> None:
+async def test_blurb_generator_skips_low_value_segments_heuristically() -> None:
+    """
+    BlurbGenerator is heuristic-only (no LLM path exists on this class at
+    all -- see the module docstring). should_skip_extraction() still governs
+    which segments get a blurb at all: skipped segments (headings, furniture,
+    micro-fragments) get "" since they never reach Graphiti; everything else
+    gets a real structural blurb from generate_blurb_heuristic().
+    """
     gen = BlurbGenerator()
-    gen._generate_single_blurb = AsyncMock(return_value=("s3", "LLM Blurb"))
 
     heading_seg = Segment("s1", SegmentType.HEADING, "Section 1", 1, 1, 0, docling_label="section_header")
     short_seg = Segment("s2", SegmentType.PARAGRAPH, "Draft", 0, 1, 1, docling_label="paragraph")
@@ -171,12 +177,14 @@ async def test_blurb_generator_bypasses_llm_for_skipped_segments() -> None:
 
     blurbs = await gen.generate_blurbs([heading_seg, short_seg, dense_seg], "Whole document text")
 
-    # Only dense_seg triggered LLM call
-    assert gen._generate_single_blurb.call_count == 1
     assert "s1" in blurbs
     assert "s2" in blurbs
     assert "s3" in blurbs
-    assert "Section heading" in blurbs["s1"]
+    # Heading and micro-fragment are skipped by should_skip_extraction()
+    assert blurbs["s1"] == ""
+    assert blurbs["s2"] == ""
+    # The dense paragraph clears the skip thresholds and gets a real blurb
+    assert blurbs["s3"] != ""
 
 
 def test_real_lenovo_pdf_filtering() -> None:

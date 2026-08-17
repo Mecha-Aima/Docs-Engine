@@ -13,6 +13,7 @@ import logging
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -141,13 +142,28 @@ async def add_document(
     use_llm_blurbs: bool = True,
     force: bool = False,
     extra_metadata: dict[str, Any] | None = None,
+    progress_cb: Callable[[str, str, str], None] | None = None,
 ) -> list[Episode]:
     """
     Full ingestion pipeline for a single document. (DOC-11)
 
     Parses, segments, generates blurbs, tags metadata, and submits
     all resulting episodes to Graphiti.
+
+    progress_cb(stage, status, message) is called as each stage completes and
+    once per submitted episode. Submission is sequential and LLM-bound (~20s+
+    per episode on a local model), so a caller driving a UI needs per-episode
+    updates -- without them a large document looks indistinguishable from a
+    hung process for tens of minutes. Exceptions raised by the callback are
+    swallowed: progress reporting must never abort an ingestion.
     """
+    def _report(stage: str, status: str, message: str) -> None:
+        if progress_cb is None:
+            return
+        try:
+            progress_cb(stage, status, message)
+        except Exception:  # noqa: BLE001
+            logger.debug("[Ingestion] progress_cb raised; ignoring.", exc_info=True)
     path = Path(file_path).resolve()
     if not path.exists():
         raise FileNotFoundError(f"Document file not found: {path}")
@@ -178,28 +194,44 @@ async def add_document(
     print(f"[Ingestion] Parsing document: {path.name}", flush=True)
     logger.info(f"[Ingestion] Parsing document: {path.name}")
     
-    needs_vlm = is_pdf_scanned_image(path)
+    needs_vlm = await asyncio.to_thread(is_pdf_scanned_image, path)
     if needs_vlm:
         logger.info(f"[Ingestion] '{path.name}' detected as heavy scanned image. Enabling VLM OCR...")
-        
-    parser = DoclingParser(ocr_enabled=needs_vlm)
-    conversion_result = parser.parse(path)
+
+    # Docling model loading + layout parsing is synchronous, CPU-bound, and
+    # slow (tens of seconds on a large PDF). Callers run this coroutine on a
+    # shared event loop that also serves web requests, so doing it inline
+    # blocks that loop start-to-finish -- every other request (graph render,
+    # search, model list) hangs until the parse finishes, which reads as the
+    # whole app freezing mid-ingestion. Hand it to a worker thread instead;
+    # nothing in here touches the loop or the Graphiti client.
+    def _parse_document():
+        parser = DoclingParser(ocr_enabled=needs_vlm)
+        return parser.parse(path)
+
+    conversion_result = await asyncio.to_thread(_parse_document)
     docling_doc = conversion_result.document
+    _report("parse", "complete", f"Parsed {path.name}")
 
     # 2. Segment document along structural boundaries
     print(f"[Ingestion] Segmenting layout for: {path.name}", flush=True)
     logger.info(f"[Ingestion] Segmenting layout for: {path.name}")
+    _report("segment", "running", "Segmenting document layout...")
     segmenter = LayoutSegmenter()
     segments = segmenter.segment(docling_doc, doc_id=path.stem)
 
     if not segments:
         print(f"[Ingestion] Warning: No valid segments extracted from: {path.name}", flush=True)
         logger.warning(f"[Ingestion] No valid segments extracted from: {path.name}")
+        _report("segment", "error", f"No valid segments extracted from {path.name}")
         return []
+
+    _report("segment", "complete", f"{len(segments)} segments")
 
     # 3. Generate contextual blurbs
     blurbs: dict[str, str] = {}
     settings = get_settings()
+    _report("blurbs", "running", f"Generating contextual blurbs for {len(segments)} segments...")
     if use_llm_blurbs:
         try:
             blurb_gen = BlurbGenerator()
@@ -209,9 +241,11 @@ async def add_document(
         except Exception as e:
             logger.exception("[Ingestion] LLM blurb generation failed.")
             _print_full_error("[Ingestion][ERROR] LLM blurb generation failed", e)
+            _report("blurbs", "error", f"Blurb generation failed: {e}")
             raise
     else:
         blurbs = generate_blurbs_for_document(segments, doc_title=path.stem)
+    _report("blurbs", "complete", f"{len(blurbs)} blurbs")
 
     # 4. Package metadata & build episodes
     extra = {**(inferred.get("extra") or {}), **(extra_metadata or {}), "file_hash": file_hash}
@@ -281,12 +315,19 @@ async def add_document(
         # one episode, which is worth far more than 16% given local models
         # aren't as failure-free as a hosted API.
         total_to_submit = len(graph_episodes)
+        _report("submit", "running", f"Submitting 0/{total_to_submit} episodes...")
         for idx, ep in enumerate(graph_episodes, start=1):
             print(
                 f"[Ingestion] Submitting episode {idx}/{total_to_submit}: {ep.episode_id} "
                 f"(this calls the LLM for entity/edge extraction + dedup, real local models can "
                 f"take several seconds to a minute per episode)...",
                 flush=True,
+            )
+            _report(
+                "submit",
+                "running",
+                f"Extracting entities & relationships — episode {idx}/{total_to_submit}"
+                + (f" ({len(submission_errors)} failed)" if submission_errors else ""),
             )
             episode_start = time.monotonic()
             try:
@@ -334,13 +375,40 @@ async def add_document(
                 submission_errors.append(f"{ep.episode_id}: {e}")
 
         if submission_errors:
+            # Deliberately not fatal: raising here used to discard the whole
+            # document over a single episode failure (e.g. one local-model
+            # hiccup on episode 36/96 aborted all 96, even the 35 already
+            # committed to FalkorDB). Individual add_episode() calls commit
+            # independently, so whatever succeeded above is already durable --
+            # the only thing a hard failure here achieved was hiding that from
+            # the caller and reporting total loss instead of partial success.
             error_summary = "\n".join(f"- {item}" for item in submission_errors[:10])
-            raise RuntimeError(
-                "One or more Graphiti episode submissions failed. "
-                "See stderr for the full traceback(s).\n"
-                f"{error_summary}"
+            logger.warning(
+                "[Ingestion] %d/%d episodes failed to submit for '%s'; the other "
+                "%d succeeded and are already in FalkorDB. Failures:\n%s",
+                len(submission_errors), total_to_submit, path.name,
+                total_to_submit - len(submission_errors), error_summary,
             )
+            print(
+                f"[Ingestion] WARNING: {len(submission_errors)}/{total_to_submit} episodes "
+                f"failed for '{path.name}' ({total_to_submit - len(submission_errors)} succeeded).",
+                flush=True,
+            )
+            _report(
+                "submit",
+                "complete",
+                f"{total_to_submit - len(submission_errors)}/{total_to_submit} episodes saved "
+                f"({len(submission_errors)} failed)",
+            )
+        else:
+            _report("submit", "complete", f"{total_to_submit} episodes saved to FalkorDB")
 
+    # Marked ingested even on partial failure: re-running without force=True
+    # would otherwise re-submit the segments that already succeeded, creating
+    # duplicate episodes/facts for them (there is no episode-level idempotency
+    # key, only document-level). A caller that wants to retry the failed
+    # subset must pass force=True and accept that the succeeded subset gets
+    # re-submitted too.
     _INGESTED_HASH_CACHE.add(file_hash)
     print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).", flush=True)
     logger.info(f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).")
