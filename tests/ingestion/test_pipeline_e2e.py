@@ -15,11 +15,15 @@ async def test_add_document_heuristic(tmp_path):
     test_file = tmp_path / "test_spec_AU_GL.md"
     test_file.write_text("# Feature Specification\n\nThe obstacle detection capability supports side approach warnings.")
 
+    mock_client = MagicMock()
+    mock_client.add_episode = AsyncMock()
+
     # Call add_document with use_llm_blurbs=False (fast, free heuristic mode)
     episodes = await add_document(
         file_path=test_file,
         region="AU",
         lifecycle_stage="GL",
+        graphiti_client=mock_client,
         use_llm_blurbs=False,
         force=True,
     )
@@ -41,9 +45,13 @@ async def test_add_document_idempotency(tmp_path):
     test_file = tmp_path / "test_idempotency.md"
     test_file.write_text("# Test Title\n\nContent for idempotency test.")
 
+    mock_client = MagicMock()
+    mock_client.add_episode = AsyncMock()
+
     # First call should generate episodes
     episodes1 = await add_document(
         file_path=test_file,
+        graphiti_client=mock_client,
         use_llm_blurbs=False,
         force=False,
     )
@@ -52,6 +60,7 @@ async def test_add_document_idempotency(tmp_path):
     # Second call without force should return empty list due to idempotency guard
     episodes2 = await add_document(
         file_path=test_file,
+        graphiti_client=mock_client,
         use_llm_blurbs=False,
         force=False,
     )

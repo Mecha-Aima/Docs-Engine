@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from typing import Literal
 
 from graphiti_core.search.search_config import (
     CommunitySearchConfig,
@@ -162,8 +163,25 @@ class KnowledgeSearcher:
         self._weights = weights if weights is not None else load_weights()
         self._alias_cache = self._load_alias_map()
         self._settings_cache = get_settings()
-        self._lexical_config = apply_hop_limit(_LEXICAL_BASE, hop_limit=self.hop_limit)
-        self._semantic_config = apply_hop_limit(_SEMANTIC_BASE, hop_limit=self.hop_limit)
+
+        # Two config pairs, precomputed once: "graphrag" (default) expands
+        # each BM25/cosine hit via bounded BFS traversal through related
+        # entities. "rag" is the same lexical+semantic fusion with BFS off --
+        # single-hop, chunk-like retrieval, closer to what "standard RAG"
+        # means elsewhere. Both read from the same graph; there is no
+        # separate flat vector store. See apply_hop_limit(enable_bfs=...).
+        self._lexical_config_graphrag = apply_hop_limit(
+            _LEXICAL_BASE, hop_limit=self.hop_limit, enable_bfs=True
+        )
+        self._semantic_config_graphrag = apply_hop_limit(
+            _SEMANTIC_BASE, hop_limit=self.hop_limit, enable_bfs=True
+        )
+        self._lexical_config_rag = apply_hop_limit(
+            _LEXICAL_BASE, hop_limit=self.hop_limit, enable_bfs=False
+        )
+        self._semantic_config_rag = apply_hop_limit(
+            _SEMANTIC_BASE, hop_limit=self.hop_limit, enable_bfs=False
+        )
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -305,14 +323,14 @@ class KnowledgeSearcher:
         region: str | None = None,
         max_results: int | None = None,
         lifecycle_stage: str | None = None,
+        mode: Literal["graphrag", "rag"] = "graphrag",
     ) -> list[SearchResult]:
         """
         Hybrid search: BM25 (lexical, alias-expanded) + cosine (semantic),
-        both with bounded BFS graph traversal, fused via weighted RRF.
+        fused via weighted RRF.
 
         DOC-24: uses Graphiti's built-in search_() with separate BM25 and
-        cosine configs so DOC-25 can weight them independently. BFS is
-        enabled on both via apply_hop_limit() (DOC-26).
+        cosine configs so DOC-25 can weight them independently.
 
         DOC-25: lexical weight > semantic (see tuning/weights.yaml) because
         enterprise technical corpora are heavy in feature codes, part numbers,
@@ -326,6 +344,12 @@ class KnowledgeSearcher:
         max_results     : Cap on returned results. None → return all fused results.
         lifecycle_stage : Filter by specific lifecycle stage (e.g. "GL"). None →
                           search across both lifecycle-neutral and lifecycle-tagged evidence.
+        mode            : "graphrag" (default) expands each hit via bounded BFS
+                          traversal through related entities before fusion.
+                          "rag" fuses the raw BM25/cosine hits directly with no
+                          graph-hop expansion — single-hop, chunk-like retrieval.
+                          Same underlying data either way; this only toggles
+                          traversal (DOC-26's apply_hop_limit(enable_bfs=...)).
 
         Returns
         -------
@@ -342,9 +366,13 @@ class KnowledgeSearcher:
         alias_map = self._alias_cache
         lexical_query = self._expand_lexical_query(query, alias_map)
 
-        # --- DOC-26: bounded configs — apply_hop_limit deep-copies each base ---
-        lexical_config = self._lexical_config
-        semantic_config = self._semantic_config
+        # --- DOC-26: bounded configs, precomputed per mode in __init__ ---
+        if mode == "rag":
+            lexical_config = self._lexical_config_rag
+            semantic_config = self._semantic_config_rag
+        else:
+            lexical_config = self._lexical_config_graphrag
+            semantic_config = self._semantic_config_graphrag
 
         # --- First pass: target region(s) ---
         lexical_res, semantic_res = await asyncio.gather(

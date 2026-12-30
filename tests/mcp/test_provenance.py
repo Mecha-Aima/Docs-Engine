@@ -38,8 +38,12 @@ def test_round_trip_is_lossless() -> None:
 def test_lifecycle_stage_is_normalised_and_validated() -> None:
     assert make(lifecycle_stage="agl").lifecycle_stage == "AGL"
 
+    # DRAFT/FINAL/RELEASE/REVIEW/SOP joined GL/AGL in VALID_LIFECYCLE_STAGES so
+    # real-world documents aren't rejected for using their own stage vocabulary.
+    assert make(lifecycle_stage="draft").lifecycle_stage == "DRAFT"
+
     with pytest.raises(ValueError, match="lifecycle_stage"):
-        make(lifecycle_stage="DRAFT")
+        make(lifecycle_stage="NOT_A_STAGE")
 
 
 def test_citation_reads_as_a_source_reference() -> None:

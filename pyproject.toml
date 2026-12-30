@@ -26,6 +26,7 @@ dependencies = [
     "docling[vlm]>=2.118.1",
     "gdown>=6.1.0",
     "graphiti-core[gemini,google-genai,groq]>=0.29.3",
+    "pymupdf>=1.28.2",
 ]
 
 [project.optional-dependencies]
