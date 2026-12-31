@@ -1,10 +1,14 @@
 import os
+
 import pytest
-from unittest.mock import AsyncMock, patch
 
 from knowledge_engine.config import get_settings
 from knowledge_engine.ingestion.blurbs.blurb_generator import BlurbGenerator
-from knowledge_engine.ingestion.segmentation.chunker import Segment, SegmentType, should_skip_extraction
+from knowledge_engine.ingestion.segmentation.chunker import (
+    Segment,
+    SegmentType,
+    should_skip_extraction,
+)
 
 
 def test_semaphore_limit_and_skip_settings() -> None:
@@ -163,7 +167,9 @@ async def test_blurb_generator_skips_low_value_segments_heuristically() -> None:
     """
     gen = BlurbGenerator()
 
-    heading_seg = Segment("s1", SegmentType.HEADING, "Section 1", 1, 1, 0, docling_label="section_header")
+    heading_seg = Segment(
+        "s1", SegmentType.HEADING, "Section 1", 1, 1, 0, docling_label="section_header"
+    )
     short_seg = Segment("s2", SegmentType.PARAGRAPH, "Draft", 0, 1, 1, docling_label="paragraph")
     dense_seg = Segment(
         "s3",
@@ -190,10 +196,13 @@ async def test_blurb_generator_skips_low_value_segments_heuristically() -> None:
 def test_real_lenovo_pdf_filtering() -> None:
     """Test skip extraction logic on the real Lenovo ThinkPad L13 Gen4 Hardware Maintenance Manual PDF."""
     from pathlib import Path
+
     from knowledge_engine.ingestion.parsing.parser import DoclingParser
     from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter
 
-    pdf_path = Path("/Users/aimenmalik/development/Projects/Docs-Engine/docs/sample-docs/product_specs_manuals/Lenovo/lenovo_thinkpad_l13_gen4_hardware_maintenance_manual.pdf")
+    pdf_path = Path(
+        "/Users/aimenmalik/development/Projects/Docs-Engine/docs/sample-docs/product_specs_manuals/Lenovo/lenovo_thinkpad_l13_gen4_hardware_maintenance_manual.pdf"
+    )
     if not pdf_path.exists():
         pytest.skip("Lenovo PDF sample file not found on disk")
 
@@ -206,11 +215,16 @@ def test_real_lenovo_pdf_filtering() -> None:
     min_chars = settings.skip_extraction_min_chars
     min_words = settings.skip_extraction_min_words
 
-    extractable = [s for s in segments if not should_skip_extraction(s, min_chars=min_chars, min_words=min_words)]
-    skipped = [s for s in segments if should_skip_extraction(s, min_chars=min_chars, min_words=min_words)]
+    extractable = [
+        s
+        for s in segments
+        if not should_skip_extraction(s, min_chars=min_chars, min_words=min_words)
+    ]
+    skipped = [
+        s for s in segments if should_skip_extraction(s, min_chars=min_chars, min_words=min_words)
+    ]
 
     assert len(segments) > 1000
     assert len(skipped) > len(extractable)  # Over 50% skipped in real manual
     assert any(s.segment_type == SegmentType.TABLE for s in extractable)
     assert any(s.docling_label == "picture" for s in extractable)
-

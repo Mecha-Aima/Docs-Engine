@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from knowledge_engine.config import get_graphiti_client, get_settings
 from knowledge_engine.graph.schema import (
     get_edge_type_map,
@@ -54,10 +56,11 @@ def _submit_lock() -> asyncio.Lock:
     """The submission lock for the running event loop."""
     return _SUBMIT_LOCKS.setdefault(asyncio.get_running_loop(), asyncio.Lock())
 
+
 # Cache schema lookups (DOC-OPT-INGEST)
-_ENTITY_TYPES_CACHE = None
-_EDGE_TYPES_CACHE = None
-_EDGE_TYPE_MAP_CACHE = None
+_ENTITY_TYPES_CACHE: dict[str, type[BaseModel]] | None = None
+_EDGE_TYPES_CACHE: dict[str, type[BaseModel]] | None = None
+_EDGE_TYPE_MAP_CACHE: dict[tuple[str, str], list[str]] | None = None
 
 
 def _print_full_error(prefix: str, exc: BaseException) -> None:
@@ -65,19 +68,22 @@ def _print_full_error(prefix: str, exc: BaseException) -> None:
     print(f"{prefix}: {exc}", file=sys.stderr, flush=True)
     print(traceback.format_exc(), file=sys.stderr, flush=True)
 
-def _get_cached_entity_types():
+
+def _get_cached_entity_types() -> dict[str, type[BaseModel]]:
     global _ENTITY_TYPES_CACHE
     if _ENTITY_TYPES_CACHE is None:
         _ENTITY_TYPES_CACHE = get_entity_types()
     return _ENTITY_TYPES_CACHE
 
-def _get_cached_edge_types():
+
+def _get_cached_edge_types() -> dict[str, type[BaseModel]]:
     global _EDGE_TYPES_CACHE
     if _EDGE_TYPES_CACHE is None:
         _EDGE_TYPES_CACHE = get_edge_types()
     return _EDGE_TYPES_CACHE
 
-def _get_cached_edge_type_map():
+
+def _get_cached_edge_type_map() -> dict[tuple[str, str], list[str]]:
     global _EDGE_TYPE_MAP_CACHE
     if _EDGE_TYPE_MAP_CACHE is None:
         _EDGE_TYPE_MAP_CACHE = get_edge_type_map()
@@ -88,6 +94,7 @@ def _get_episode_type() -> Any:
     """Helper to safely import EpisodeType from graphiti_core."""
     try:
         from graphiti_core.nodes import EpisodeType
+
         return EpisodeType.text
     except Exception:
         return "text"
@@ -118,7 +125,9 @@ async def _is_already_ingested(
         return False
 
     if file_hash in _INGESTED_HASH_CACHE:
-        logger.info(f"[Idempotency] Document '{source_document_id}' (hash: {file_hash[:8]}...) already ingested in session cache. Skipping.")
+        logger.info(
+            f"[Idempotency] Document '{source_document_id}' (hash: {file_hash[:8]}...) already ingested in session cache. Skipping."
+        )
         return True
 
     if graphiti_client is not None and region:
@@ -137,10 +146,14 @@ async def _is_already_ingested(
                     match_count += 1
             if match_count:
                 _INGESTED_HASH_CACHE.add(file_hash)
-                logger.info(f"[Idempotency] Found {match_count} existing episodes for '{source_document_id}' in Graphiti. Skipping.")
+                logger.info(
+                    f"[Idempotency] Found {match_count} existing episodes for '{source_document_id}' in Graphiti. Skipping."
+                )
                 return True
         except Exception as e:
-            logger.debug(f"[Idempotency] Episode store query check failed (will proceed with ingestion): {e}")
+            logger.debug(
+                f"[Idempotency] Episode store query check failed (will proceed with ingestion): {e}"
+            )
 
     return False
 
@@ -169,6 +182,7 @@ async def add_document(
     hung process for tens of minutes. Exceptions raised by the callback are
     swallowed: progress reporting must never abort an ingestion.
     """
+
     def _report(stage: str, status: str, message: str) -> None:
         if progress_cb is None:
             return
@@ -176,6 +190,7 @@ async def add_document(
             progress_cb(stage, status, message)
         except Exception:  # noqa: BLE001
             logger.debug("[Ingestion] progress_cb raised; ignoring.", exc_info=True)
+
     path = Path(file_path).resolve()
     if not path.exists():
         raise FileNotFoundError(f"Document file not found: {path}")
@@ -189,7 +204,11 @@ async def add_document(
 
     merged_context: dict[str, str] = dict(source_context) if source_context else {}
     if raw_stage:
-        merged_context["lifecycle_stage"] = str(raw_stage).strip().upper() if str(raw_stage).strip().upper() in ("GL", "AGL") else str(raw_stage).strip()
+        merged_context["lifecycle_stage"] = (
+            str(raw_stage).strip().upper()
+            if str(raw_stage).strip().upper() in ("GL", "AGL")
+            else str(raw_stage).strip()
+        )
 
     final_source_context = merged_context if merged_context else None
     final_stage = merged_context.get("lifecycle_stage") if merged_context else None
@@ -205,10 +224,12 @@ async def add_document(
     # 1. Parse document using layout-aware Docling parser
     print(f"[Ingestion] Parsing document: {path.name}", flush=True)
     logger.info(f"[Ingestion] Parsing document: {path.name}")
-    
+
     needs_vlm = await asyncio.to_thread(is_pdf_scanned_image, path)
     if needs_vlm:
-        logger.info(f"[Ingestion] '{path.name}' detected as heavy scanned image. Enabling VLM OCR...")
+        logger.info(
+            f"[Ingestion] '{path.name}' detected as heavy scanned image. Enabling VLM OCR..."
+        )
 
     # Docling model loading + layout parsing is synchronous, CPU-bound, and
     # slow (tens of seconds on a large PDF). Callers run this coroutine on a
@@ -217,7 +238,7 @@ async def add_document(
     # search, model list) hangs until the parse finishes, which reads as the
     # whole app freezing mid-ingestion. Hand it to a worker thread instead;
     # nothing in here touches the loop or the Graphiti client.
-    def _parse_document():
+    def _parse_document() -> Any:
         parser = DoclingParser(ocr_enabled=needs_vlm)
         return parser.parse(path)
 
@@ -248,7 +269,9 @@ async def add_document(
         try:
             blurb_gen = BlurbGenerator()
             # Extract full doc text for context
-            full_text = getattr(docling_doc, "export_to_markdown", lambda: "")() or "\n".join(s.text for s in segments)
+            full_text = getattr(docling_doc, "export_to_markdown", lambda: "")() or "\n".join(
+                s.text for s in segments
+            )
             blurbs = await blurb_gen.generate_blurbs(segments, full_text)
         except Exception as e:
             logger.exception("[Ingestion] LLM blurb generation failed.")
@@ -276,7 +299,9 @@ async def add_document(
     min_words = getattr(settings, "skip_extraction_min_words", 8)
 
     extractable_segment_ids = {
-        s.segment_id for s in segments if not should_skip_extraction(s, min_chars=min_chars, min_words=min_words)
+        s.segment_id
+        for s in segments
+        if not should_skip_extraction(s, min_chars=min_chars, min_words=min_words)
     }
     skipped_count = len(segments) - len(extractable_segment_ids)
     graph_episodes = [ep for ep in episodes if ep.segment_id in extractable_segment_ids]
@@ -299,8 +324,13 @@ async def add_document(
             client = None
 
     if client is not None:
-        print(f"[Ingestion] Submitting {len(graph_episodes)} episodes to Graphiti (region: {final_region})...", flush=True)
-        logger.info(f"[Ingestion] Submitting {len(graph_episodes)} episodes to Graphiti (region: {final_region})...")
+        print(
+            f"[Ingestion] Submitting {len(graph_episodes)} episodes to Graphiti (region: {final_region})...",
+            flush=True,
+        )
+        logger.info(
+            f"[Ingestion] Submitting {len(graph_episodes)} episodes to Graphiti (region: {final_region})..."
+        )
         entity_types = _get_cached_entity_types()
         edge_types = _get_cached_edge_types()
         edge_type_map = _get_cached_edge_type_map()
@@ -399,8 +429,11 @@ async def add_document(
             logger.warning(
                 "[Ingestion] %d/%d episodes failed to submit for '%s'; the other "
                 "%d succeeded and are already in FalkorDB. Failures:\n%s",
-                len(submission_errors), total_to_submit, path.name,
-                total_to_submit - len(submission_errors), error_summary,
+                len(submission_errors),
+                total_to_submit,
+                path.name,
+                total_to_submit - len(submission_errors),
+                error_summary,
             )
             print(
                 f"[Ingestion] WARNING: {len(submission_errors)}/{total_to_submit} episodes "
@@ -423,9 +456,14 @@ async def add_document(
     # subset must pass force=True and accept that the succeeded subset gets
     # re-submitted too.
     _INGESTED_HASH_CACHE.add(file_hash)
-    print(f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).", flush=True)
-    logger.info(f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).")
-    return episodes
+    print(
+        f"[Ingestion] Completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes).",
+        flush=True,
+    )
+    logger.info(
+        f"[Ingestion] Successfully completed intake for '{path.name}' ({len(episodes)} total segments, {len(graph_episodes)} graph episodes)."
+    )
+    return list(episodes)
 
 
 async def add_corpus(
@@ -443,11 +481,14 @@ async def add_corpus(
 
     semaphore = asyncio.Semaphore(concurrency_limit)
 
-    async def _process_entry(entry):
+    async def _process_entry(entry: Any) -> dict[str, Any]:
         async with semaphore:
             entry_name = Path(entry.source_path).name
             try:
-                print(f"[Corpus Ingestion] Processing: {entry_name} (Region: {entry.region}, Stage: {entry.lifecycle_stage})...", flush=True)
+                print(
+                    f"[Corpus Ingestion] Processing: {entry_name} (Region: {entry.region}, Stage: {entry.lifecycle_stage})...",
+                    flush=True,
+                )
                 episodes = await add_document(
                     file_path=entry.source_path,
                     region=entry.region,
@@ -456,12 +497,19 @@ async def add_corpus(
                     use_llm_blurbs=use_llm_blurbs,
                     extra_metadata=entry.extra,
                 )
-                print(f"[Corpus Ingestion] Done: {entry_name} ({len(episodes)} episodes)", flush=True)
+                print(
+                    f"[Corpus Ingestion] Done: {entry_name} ({len(episodes)} episodes)", flush=True
+                )
                 return {"path": entry.source_path, "status": "success", "episodes": len(episodes)}
             except Exception as e:
                 print(f"[Corpus Ingestion] Error on {entry_name}: {e}", flush=True)
                 logger.error(f"[Corpus Ingestion] Failed processing '{entry.source_path}': {e}")
-                return {"path": entry.source_path, "status": "error", "error": str(e), "episodes": 0}
+                return {
+                    "path": entry.source_path,
+                    "status": "error",
+                    "error": str(e),
+                    "episodes": 0,
+                }
 
     tasks = [_process_entry(entry) for entry in manifest]
     res_list = await asyncio.gather(*tasks)
@@ -477,7 +525,11 @@ async def add_corpus(
         "total_episodes": total_episodes,
         "details": res_list,
     }
-    print(f"[Corpus Ingestion] Finished corpus intake: {success_count}/{len(manifest)} succeeded ({total_episodes} total episodes).", flush=True)
-    logger.info(f"[Corpus Ingestion] Finished corpus intake: {success_count}/{len(manifest)} succeeded ({total_episodes} total episodes).")
+    print(
+        f"[Corpus Ingestion] Finished corpus intake: {success_count}/{len(manifest)} succeeded ({total_episodes} total episodes).",
+        flush=True,
+    )
+    logger.info(
+        f"[Corpus Ingestion] Finished corpus intake: {success_count}/{len(manifest)} succeeded ({total_episodes} total episodes)."
+    )
     return summary
-

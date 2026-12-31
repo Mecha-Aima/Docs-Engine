@@ -1,4 +1,3 @@
-
 """
 llm_client.py
 ==============
@@ -38,7 +37,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel
 
@@ -112,5 +111,5 @@ def build_local_openai_generic_client(*, config: Any, structured_output_mode: st
     return LocalOpenAIGenericClient(
         config=config,
         max_tokens=LOCAL_MAX_TOKENS,
-        structured_output_mode=structured_output_mode,
+        structured_output_mode=cast(Any, structured_output_mode),
     )

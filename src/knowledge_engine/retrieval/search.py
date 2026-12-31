@@ -39,7 +39,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 
 from graphiti_core.search.search_config import (
     CommunitySearchConfig,
@@ -78,12 +78,8 @@ _LEXICAL_BASE = SearchConfig(
 
 # Semantic recipe — cosine embedding similarity.
 _SEMANTIC_BASE = SearchConfig(
-    edge_config=EdgeSearchConfig(
-        search_methods=[EdgeSearchMethod.cosine_similarity]
-    ),
-    node_config=NodeSearchConfig(
-        search_methods=[NodeSearchMethod.cosine_similarity]
-    ),
+    edge_config=EdgeSearchConfig(search_methods=[EdgeSearchMethod.cosine_similarity]),
+    node_config=NodeSearchConfig(search_methods=[NodeSearchMethod.cosine_similarity]),
     # Episodes have no cosine method; fall back to BM25 for episode recall.
     episode_config=EpisodeSearchConfig(search_methods=[EpisodeSearchMethod.bm25]),
     community_config=CommunitySearchConfig(
@@ -154,7 +150,7 @@ class KnowledgeSearcher:
 
     def __init__(
         self,
-        graphiti_client,
+        graphiti_client: Any,
         hop_limit: int | None = None,
         weights: SignalWeights | None = None,
     ) -> None:
@@ -209,13 +205,13 @@ class KnowledgeSearcher:
         try:
             from knowledge_engine.graph.resolution import AliasRegistry
 
-            return AliasRegistry.load_from_yaml().aliases
+            return cast(dict[str, str], AliasRegistry.load_from_yaml().aliases)
         except Exception as exc:  # pragma: no cover
             logger.warning("Could not load AliasRegistry; alias expansion disabled: %s", exc)
             return {}
 
     @staticmethod
-    def _collect_edges(results) -> tuple[dict[str, object], list[str]]:
+    def _collect_edges(results: Any) -> tuple[dict[str, object], list[str]]:
         """
         Extract edges from a SearchResults object.
 
@@ -235,7 +231,7 @@ class KnowledgeSearcher:
 
     @staticmethod
     def _edge_to_result(
-        edge, score: float, is_cross_region: bool, episodes_by_uuid: dict[str, object]
+        edge: Any, score: float, is_cross_region: bool, episodes_by_uuid: dict[str, object]
     ) -> SearchResult:
         """
         Convert a raw EntityEdge + fused score into a SearchResult.
@@ -271,7 +267,7 @@ class KnowledgeSearcher:
                 break
 
         return SearchResult(
-            text=getattr(edge, "fact", None) or getattr(edge, "name", "unknown fact"),
+            text=str(getattr(edge, "fact", None) or getattr(edge, "name", "unknown fact")),
             source_document_id=source_document_id,
             region=region,
             lifecycle_stage=lifecycle_stage,
@@ -281,7 +277,7 @@ class KnowledgeSearcher:
             is_cross_region=is_cross_region,
         )
 
-    async def _fetch_source_episodes(self, edges) -> dict[str, object]:
+    async def _fetch_source_episodes(self, edges: Any) -> dict[str, object]:
         """
         Batch-fetch the episodes referenced by a set of edges, grouped by
         region (an episode only exists in its own region's graph on
@@ -439,7 +435,11 @@ class KnowledgeSearcher:
 
         if lifecycle_stage:
             target_stage = lifecycle_stage.strip().upper()
-            results = [r for r in results if r.lifecycle_stage and r.lifecycle_stage.upper() == target_stage]
+            results = [
+                r
+                for r in results
+                if r.lifecycle_stage and r.lifecycle_stage.upper() == target_stage
+            ]
             results = results[:max_results] if max_results else results
 
         return results

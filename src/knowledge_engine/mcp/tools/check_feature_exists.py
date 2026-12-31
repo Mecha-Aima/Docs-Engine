@@ -71,8 +71,8 @@ Key references
 - DOC-31 acceptance criteria
 """
 
-
 from typing import Any
+
 from knowledge_engine.retrieval.search import KnowledgeSearcher, SearchResult
 
 
@@ -99,10 +99,12 @@ async def check_feature_exists(
     cross_region_note = None
     if region and not in_requested_region and cross_region_results:
         top = cross_region_results[0]
-        stage_str = f" ({top.lifecycle_stage})" if top.lifecycle_stage and top.lifecycle_stage != "unknown" else ""
-        cross_region_note = (
-            f"Not documented in {region}, but found in {top.region}{stage_str}"
+        stage_str = (
+            f" ({top.lifecycle_stage})"
+            if top.lifecycle_stage and top.lifecycle_stage != "unknown"
+            else ""
         )
+        cross_region_note = f"Not documented in {region}, but found in {top.region}{stage_str}"
 
     return {
         "found": bool(results),

@@ -1061,9 +1061,7 @@ async def delete_document(
             eps = await EpisodicNode.get_by_group_ids(driver, [reg], limit=MAX_LIMIT)
             for ep in eps:
                 prov = decode_provenance(getattr(ep, "source_description", None))
-                if prov and (
-                    prov.source_document_id == doc_id or prov.source_filename == doc_id
-                ):
+                if prov and (prov.source_document_id == doc_id or prov.source_filename == doc_id):
                     episodes_to_delete.append((ep.uuid, reg))
 
         deleted_count = 0
@@ -1208,9 +1206,10 @@ async def get_entity_subgraph(
             for curr_uuid in current_frontier:
                 edges = await EntityEdge.get_by_node_uuid(driver, curr_uuid)
                 for edge in edges:
-                    if not include_superseded:
-                        if getattr(edge, "invalid_at", None) or getattr(edge, "expired_at", None):
-                            continue
+                    if not include_superseded and (
+                        getattr(edge, "invalid_at", None) or getattr(edge, "expired_at", None)
+                    ):
+                        continue
                     visited_edges[edge.uuid] = edge
                     target_uuid = (
                         edge.target_node_uuid
@@ -1524,4 +1523,3 @@ async def trace_fact_history(
     except Exception as exc:  # noqa: BLE001
         log_failure("trace_fact_history", exc)
         return TraceFactHistoryResponse(entity_uuid=entity_uuid, error=classify_exception(exc))
-

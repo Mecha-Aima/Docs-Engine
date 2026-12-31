@@ -89,8 +89,12 @@ class Provenance(BaseModel):
     source_document_id: str = Field(description="Stable, deterministic ID for the source file")
     source_filename: str = Field(description="Original human-readable filename")
     region: str = Field(description="Region code; also the episode's group_id")
-    lifecycle_stage: str | None = Field(default=None, description="GL or AGL if applicable, else None")
-    source_context: dict[str, str] | None = Field(default=None, description="Extensible source metadata tags")
+    lifecycle_stage: str | None = Field(
+        default=None, description="GL or AGL if applicable, else None"
+    )
+    source_context: dict[str, str] | None = Field(
+        default=None, description="Extensible source metadata tags"
+    )
     section_path: str = Field(default="", description="e.g. 'Chapter 3 > Section 4.2'")
     page_start: int | None = Field(default=None)
     page_end: int | None = Field(default=None)

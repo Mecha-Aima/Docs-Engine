@@ -65,7 +65,9 @@ def test_type_review_log_deduplicates_and_updates_status(tmp_path) -> None:
     log.approve("Certification", canonical_name="Requirement")
     assert log.list_pending() == []
 
-    payload = json.loads((tmp_path / "governance.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    payload = json.loads(
+        (tmp_path / "governance.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
     assert payload["status"] == "aliased"
     assert payload["reviewer_note"] == "Aliased to existing canonical type Requirement"
 

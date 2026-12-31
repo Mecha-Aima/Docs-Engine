@@ -91,4 +91,3 @@ def test_parse_edge_attributes_from_dict_and_object() -> None:
         "lifecycle_stage": None,
         "page_range": None,
     }
-

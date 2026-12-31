@@ -136,9 +136,10 @@ def _extract_lifecycle_stage(edge: Any) -> str | None:
     if source_desc:
         try:
             from knowledge_engine.mcp.provenance import decode_provenance
+
             prov = decode_provenance(source_desc)
             if prov and prov.lifecycle_stage:
-                return prov.lifecycle_stage.upper()
+                return cast(str, prov.lifecycle_stage).upper()
         except Exception:
             pass
     return None

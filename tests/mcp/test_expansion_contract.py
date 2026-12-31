@@ -23,7 +23,9 @@ def test_expansion_response_models_instantiation() -> None:
     assert ingest_resp.ok
     assert ingest_resp.source_document_id == "test.pdf"
 
-    del_resp = DeleteDocumentResponse(source_document_id="test.pdf", episodes_deleted=3, deleted=True)
+    del_resp = DeleteDocumentResponse(
+        source_document_id="test.pdf", episodes_deleted=3, deleted=True
+    )
     assert del_resp.ok
     assert del_resp.deleted
 
@@ -49,7 +51,9 @@ def test_expansion_response_models_instantiation() -> None:
     assert len(topics_resp.communities) == 1
     assert topics_resp.communities[0].entity_count == 5
 
-    hist_entry = FactHistoryEntry(fact_uuid="f1", fact="Fact 1", relation_name="REL", temporal={"is_current": True})
+    hist_entry = FactHistoryEntry(
+        fact_uuid="f1", fact="Fact 1", relation_name="REL", temporal={"is_current": True}
+    )
     hist_resp = TraceFactHistoryResponse(entity_uuid="uuid-1", history=[hist_entry])
     assert hist_resp.ok
     assert len(hist_resp.history) == 1

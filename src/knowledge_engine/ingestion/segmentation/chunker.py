@@ -27,10 +27,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional
+from typing import Any, cast
 
 
-class SegmentType(str, Enum):
+class SegmentType(str, Enum):  # noqa: UP042 -- keeps str() output unchanged
     HEADING = "heading"
     PARAGRAPH = "paragraph"
     TABLE = "table"
@@ -41,19 +41,23 @@ class SegmentType(str, Enum):
 class Segment:
     """One layout-bounded unit of a document, ready for metadata tagging."""
 
-    segment_id: str          # stable id, e.g. "doc123-seg-0007"
+    segment_id: str  # stable id, e.g. "doc123-seg-0007"
     segment_type: SegmentType
-    text: str                # for tables/figures this is a text rendering
-                              # (markdown table / picture caption), not raw content
-    level: int                # heading/nesting depth from Docling's tree
-    page_no: Optional[int]
-    order_index: int          # position in reading order — preserves document flow
+    text: str  # for tables/figures this is a text rendering
+    # (markdown table / picture caption), not raw content
+    level: int  # heading/nesting depth from Docling's tree
+    page_no: int | None
+    order_index: int  # position in reading order — preserves document flow
 
     # cross-reference fields (captions-to-figures, footnotes-to-claims)
-    caption_of: Optional[str] = None   # this segment IS a caption for segment_id X
-    caption_ids: list[str] = field(default_factory=list)  # this segment HAS these caption segment_ids
+    caption_of: str | None = None  # this segment IS a caption for segment_id X
+    caption_ids: list[str] = field(
+        default_factory=list
+    )  # this segment HAS these caption segment_ids
     footnote_refs: list[str] = field(default_factory=list)  # ids of footnotes this segment cites
-    docling_label: Optional[str] = None  # raw item label from Docling (e.g. "title", "page_header", "formula", "code")
+    docling_label: str | None = (
+        None  # raw item label from Docling (e.g. "title", "page_header", "formula", "code")
+    )
 
     # internal: the source Docling item this segment was built from (used for
     # native caption resolution). Not part of the public API / equality.
@@ -98,14 +102,16 @@ def should_skip_extraction(
         return True
 
     # High-value structured types that should never be skipped based on length alone
-    if segment.segment_type in (SegmentType.TABLE, SegmentType.FIGURE) or label in {"table", "picture", "formula", "code"}:
+    if segment.segment_type in (SegmentType.TABLE, SegmentType.FIGURE) or label in {
+        "table",
+        "picture",
+        "formula",
+        "code",
+    }:
         return False
 
     # Rule 5: Micro-fragments / low-density text
-    if len(clean_text) < min_chars and len(clean_text.split()) < min_words:
-        return True
-
-    return False
+    return len(clean_text) < min_chars and len(clean_text.split()) < min_words
 
 
 class LayoutSegmenter:
@@ -120,7 +126,7 @@ class LayoutSegmenter:
     # Docling text labels that are footnotes
     _FOOTNOTE_LABELS = {"footnote"}
 
-    def segment(self, doc, doc_id: str) -> list[Segment]:
+    def segment(self, doc: Any, doc_id: str) -> list[Segment]:
         """
         doc: a docling `DoclingDocument`
         doc_id: your own id for the source document, used to build segment_ids
@@ -194,16 +200,16 @@ class LayoutSegmenter:
 
         return segments
 
-    def _render_item_text(self, item, seg_type: SegmentType, doc):
+    def _render_item_text(self, item: Any, seg_type: SegmentType, doc: Any) -> str:
         if seg_type == SegmentType.TABLE:
             # keep the table intact as ONE unit — never split rows/cols apart.
             export = getattr(item, "export_to_markdown", None)
             if callable(export):
                 try:
-                    return export(doc=doc)  # newer docling-core requires the parent doc
+                    return cast(str, export(doc=doc))  # newer docling-core requires the parent doc
                 except TypeError:
                     try:
-                        return export()  # older docling-core versions don't take doc
+                        return cast(str, export())  # older docling-core versions don't take doc
                     except Exception:
                         pass
                 except Exception:
@@ -214,20 +220,22 @@ class LayoutSegmenter:
             return caption or "[figure]"
         return getattr(item, "text", "") or ""
 
-    def _get_page_no(self, item) -> Optional[int]:
+    def _get_page_no(self, item: Any) -> int | None:
         prov = getattr(item, "prov", None)
         if prov and len(prov) > 0:
             return getattr(prov[0], "page_no", None)
         return None
 
-    def _link_captions(self, doc, segments: list[Segment]) -> None:
+    def _link_captions(self, doc: Any, segments: list[Segment]) -> None:
         """
         Link captions to the table/figure they describe.
 
         Uses O(1) pre-built dictionary lookups instead of repeated O(N) full-doc iterations.
         """
         by_order = {s.order_index: s for s in segments}
-        table_and_figure_segs = [s for s in segments if s.segment_type in (SegmentType.TABLE, SegmentType.FIGURE)]
+        table_and_figure_segs = [
+            s for s in segments if s.segment_type in (SegmentType.TABLE, SegmentType.FIGURE)
+        ]
         if not table_and_figure_segs:
             return
 
@@ -238,7 +246,9 @@ class LayoutSegmenter:
             if item_id:
                 item_by_id[item_id] = item
 
-        seg_by_source_id = {id(seg._source_item): seg for seg in segments if seg._source_item is not None}
+        seg_by_source_id = {
+            id(seg._source_item): seg for seg in segments if seg._source_item is not None
+        }
 
         for tf_seg in table_and_figure_segs:
             # --- mechanism 1: Docling's native .captions reference list ---
@@ -249,8 +259,21 @@ class LayoutSegmenter:
             for neighbor_idx in (tf_seg.order_index - 1, tf_seg.order_index + 1):
                 neighbor = by_order.get(neighbor_idx)
                 if neighbor and neighbor.segment_type == SegmentType.PARAGRAPH:
-                    starts_like_caption = neighbor.text.strip().lower().startswith(
-                        ("figure", "table", "fig.", "tab.", "exhibit", "chart", "source:", "note:")
+                    starts_like_caption = (
+                        neighbor.text.strip()
+                        .lower()
+                        .startswith(
+                            (
+                                "figure",
+                                "table",
+                                "fig.",
+                                "tab.",
+                                "exhibit",
+                                "chart",
+                                "source:",
+                                "note:",
+                            )
+                        )
                     )
                     if starts_like_caption and len(neighbor.text) < 300:
                         neighbor.caption_of = tf_seg.segment_id
@@ -258,11 +281,11 @@ class LayoutSegmenter:
 
     def _link_native_captions(
         self,
-        doc,
+        doc: Any,
         tf_seg: Segment,
         segments: list[Segment],
-        item_by_id: dict,
-        seg_by_source_id: dict,
+        item_by_id: dict[str, Any],
+        seg_by_source_id: dict[int, Segment],
     ) -> bool:
         """Try Docling's native `.captions` reference list. Returns True if any linked."""
         source_item = getattr(tf_seg, "_source_item", None)
@@ -284,7 +307,7 @@ class LayoutSegmenter:
                 linked = True
         return linked
 
-    def _resolve_caption_item(self, doc, cap_ref, item_by_id: dict):
+    def _resolve_caption_item(self, doc: Any, cap_ref: Any, item_by_id: dict[str, Any]) -> Any:
         """Resolve a caption reference to the underlying TextItem in O(1) time."""
         if hasattr(cap_ref, "text"):
             return cap_ref
@@ -385,7 +408,7 @@ class LayoutSegmenter:
             return False
         return t.endswith((".", "!", "?", ":", ";"))
 
-    def _link_footnotes(self, doc, segments: list[Segment]) -> None:
+    def _link_footnotes(self, doc: Any, segments: list[Segment]) -> None:
         """
         Simple marker-based linking: looks for bracket markers like [1], [2]
         in body paragraphs and matches them to footnote segments whose text

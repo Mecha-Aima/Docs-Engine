@@ -18,4 +18,7 @@ What belongs here
 - Return type: should output a normalised intermediate representation
   that the segmentation layer can consume regardless of input format
 """
+
 from knowledge_engine.ingestion.parsing.parser import DoclingParser
+
+__all__ = ["DoclingParser"]

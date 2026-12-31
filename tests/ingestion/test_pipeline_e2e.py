@@ -2,18 +2,20 @@
 Unit and Integration tests for top-level ingestion orchestrator (DOC-11, DOC-12).
 """
 
-import pytest
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-from knowledge_engine.ingestion.pipeline import add_document, add_corpus, _is_already_ingested
+import pytest
+
+from knowledge_engine.ingestion.pipeline import add_corpus, add_document
 
 
 @pytest.mark.asyncio
 async def test_add_document_heuristic(tmp_path):
     # Create a small markdown test file
     test_file = tmp_path / "test_spec_AU_GL.md"
-    test_file.write_text("# Feature Specification\n\nThe obstacle detection capability supports side approach warnings.")
+    test_file.write_text(
+        "# Feature Specification\n\nThe obstacle detection capability supports side approach warnings."
+    )
 
     mock_client = MagicMock()
     mock_client.add_episode = AsyncMock()
@@ -33,7 +35,7 @@ async def test_add_document_heuristic(tmp_path):
     assert ep.metadata.region == "AU"
     assert ep.metadata.gl_agl_stage == "GL"
     assert ep.metadata.source_doc == "test_spec_AU_GL.md"
-    
+
     payload = ep.to_graphiti_payload()
     assert payload["group_id"] == "AU"
     assert payload["attributes"]["region"] == "AU"
@@ -95,7 +97,7 @@ async def test_add_document_submits_to_graphiti_mock(tmp_path):
     assert len(episodes) > 0
     graph_episode_count = sum(1 for ep in episodes if ep.segment_type != "heading")
     assert mock_client.add_episode.call_count == graph_episode_count
-    
+
     call_kwargs = mock_client.add_episode.call_args.kwargs
     assert call_kwargs["group_id"] == "UK"
     assert "entity_types" in call_kwargs

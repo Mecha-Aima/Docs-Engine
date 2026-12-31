@@ -17,7 +17,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from knowledge_engine.ingestion.segmentation.chunker import Segment, SegmentType, should_skip_extraction
+from knowledge_engine.ingestion.segmentation.chunker import (
+    Segment,
+    SegmentType,
+    should_skip_extraction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,26 +32,32 @@ def _chunk_text(chunk: Any) -> str:
 
 def _chunk_id(chunk: Any) -> str:
     if hasattr(chunk, "segment_id"):
-        return str(getattr(chunk, "segment_id"))
+        return str(chunk.segment_id)
     if isinstance(chunk, dict):
         return str(chunk.get("id", "Unknown"))
     return "Unknown"
 
 
 def _chunk_type(chunk: Any) -> Any:
-    return getattr(chunk, "segment_type", None) if hasattr(chunk, "segment_type") else chunk.get("segment_type") if isinstance(chunk, dict) else None
+    return (
+        getattr(chunk, "segment_type", None)
+        if hasattr(chunk, "segment_type")
+        else chunk.get("segment_type")
+        if isinstance(chunk, dict)
+        else None
+    )
 
 
 def generate_blurb_heuristic(segment: Any, doc_title: str, preceding_heading: str = "") -> str:
     """
     No LLM needed. Builds a blurb from structural context alone.
     """
-    where = f"\"{doc_title}\""
+    where = f'"{doc_title}"'
     seg_text = _chunk_text(segment).strip()
     seg_type = _chunk_type(segment)
 
     if preceding_heading and preceding_heading != seg_text:
-        where += f", section \"{preceding_heading}\""
+        where += f', section "{preceding_heading}"'
 
     if seg_type == SegmentType.TABLE:
         return f"A table from {where}."
@@ -64,8 +74,8 @@ def generate_blurbs_for_document(
     segments: list[Segment],
     doc_title: str,
     use_llm: bool = False,
-    llm_client=None,
-) -> dict:
+    llm_client: Any = None,
+) -> dict[str, Any]:
     """Explicit heuristic-only fallback path for non-LLM mode."""
     blurbs = {}
     current_heading = ""

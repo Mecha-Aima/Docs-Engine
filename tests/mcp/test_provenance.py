@@ -69,7 +69,10 @@ def test_episode_name_identifies_region_stage_and_location() -> None:
 def test_provenance_with_none_lifecycle() -> None:
     prov = make(lifecycle_stage=None)
     assert prov.lifecycle_stage is None
-    assert prov.citation() == "MY_GoLive_Spec.pdf | MY | 4. Sensors > 4.2 Thresholds | pp.18-19 | 2025-03-14"
+    assert (
+        prov.citation()
+        == "MY_GoLive_Spec.pdf | MY | 4. Sensors > 4.2 Thresholds | pp.18-19 | 2025-03-14"
+    )
     assert prov.episode_name() == "MY_GoLive_Spec.pdf [MY] 4. Sensors > 4.2 Thresholds"
 
 

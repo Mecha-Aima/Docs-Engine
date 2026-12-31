@@ -3,14 +3,15 @@ Unit tests for optional, source-scoped, and extensible lifecycle metadata.
 Covers all 12 required scenarios from the specification.
 """
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
+from knowledge_engine.graph.temporal import ConflictPolicy, apply_gl_agl_policy
 from knowledge_engine.ingestion.metadata import MetadataTag, build_episode
 from knowledge_engine.ingestion.segmentation.chunker import Segment, SegmentType
 from knowledge_engine.mcp.provenance import Provenance, decode_provenance, encode_provenance
 from knowledge_engine.retrieval.search import KnowledgeSearcher
-from knowledge_engine.graph.temporal import apply_gl_agl_policy, ConflictPolicy
 
 
 @pytest.fixture

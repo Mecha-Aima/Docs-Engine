@@ -67,6 +67,7 @@ def _is_local_base_url(base_url: str | None) -> bool:
     hostname = (parsed.hostname or "").lower()
     return hostname in {"localhost", "127.0.0.1", "::1"}
 
+
 GraphBackend = Literal["falkordb", "neo4j"]
 
 
@@ -330,7 +331,7 @@ def build_llm_client(settings: Settings | None = None) -> Any:
 
         return AnthropicClient(
             config=LLMConfig(
-                api_key=settings.resolved_llm_api_key, 
+                api_key=settings.resolved_llm_api_key,
                 model=settings.llm_model,
                 temperature=settings.llm_temperature,
             )
@@ -345,7 +346,7 @@ def build_llm_client(settings: Settings | None = None) -> Any:
 
         client = GeminiClient(
             config=LLMConfig(
-                api_key=settings.resolved_llm_api_key, 
+                api_key=settings.resolved_llm_api_key,
                 model=settings.llm_model,
                 temperature=settings.llm_temperature,
             )
@@ -358,13 +359,17 @@ def build_llm_client(settings: Settings | None = None) -> Any:
 
         return GroqClient(
             config=LLMConfig(
-                api_key=settings.resolved_llm_api_key, 
+                api_key=settings.resolved_llm_api_key,
                 model=settings.llm_model,
                 temperature=settings.llm_temperature,
             )
         )
 
-    if provider == "openai" and not use_local_generic_client and settings.llm_structured_output_mode != "json_object":
+    if (
+        provider == "openai"
+        and not use_local_generic_client
+        and settings.llm_structured_output_mode != "json_object"
+    ):
         from graphiti_core.llm_client.openai_client import OpenAIClient
 
         return OpenAIClient(
@@ -534,7 +539,7 @@ def build_cross_encoder(settings: Settings | None = None) -> Any:
 
         return GeminiRerankerClient(
             config=LLMConfig(
-                api_key=settings.llm_api_key, 
+                api_key=settings.llm_api_key,
                 model=settings.llm_model,
                 temperature=settings.llm_temperature,
             )
@@ -661,4 +666,3 @@ def get_llm_client() -> Any:
         api_key=settings.resolved_llm_api_key or "missing-api-key",
         base_url=base_url,
     )
-

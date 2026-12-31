@@ -389,4 +389,3 @@ class TraceFactHistoryResponse(_BaseResponse):
     entity_name: str = ""
     relation_name: str | None = None
     history: list[FactHistoryEntry] = Field(default_factory=list)
-

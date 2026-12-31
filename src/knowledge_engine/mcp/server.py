@@ -1,3 +1,5 @@
+# mypy: disable-error-code="untyped-decorator"
+# (the MCP SDK's @mcp.tool() decorator is untyped)
 """
 mcp/server.py  —  DOC-30
 ==========================
@@ -581,7 +583,6 @@ async def trace_fact_history(
         region=region,
         known_regions=ctx.known_regions,
     )
-
 
 
 # ---------------------------------------------------------------------------

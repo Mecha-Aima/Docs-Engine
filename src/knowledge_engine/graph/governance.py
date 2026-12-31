@@ -110,7 +110,10 @@ class TypeReviewLog:
                 and item.proposed_name.casefold() == proposed_type.proposed_name.casefold()
             ):
                 item.frequency += proposed_type.frequency
-                if proposed_type.example_text and proposed_type.example_text not in item.example_text:
+                if (
+                    proposed_type.example_text
+                    and proposed_type.example_text not in item.example_text
+                ):
                     item.example_text = f"{item.example_text}\n---\n{proposed_type.example_text}"
                 self._write_all(items)
                 return
