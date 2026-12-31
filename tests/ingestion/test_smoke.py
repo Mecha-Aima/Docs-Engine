@@ -8,9 +8,10 @@ Run with:  python -m ingestion.test_smoke   (from src/knowledge_engine/)
 
 from types import SimpleNamespace
 
-from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter
 from knowledge_engine.ingestion.blurbs.blurb_generator import generate_blurbs_for_document
-from knowledge_engine.ingestion.metadata import build_episodes, GLAGLStage
+from knowledge_engine.ingestion.metadata import GLAGLStage, build_episodes
+from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter
+
 
 def _fake_item(label, text, page_no=1):
     return SimpleNamespace(label=label, text=text, prov=[SimpleNamespace(page_no=page_no)])
@@ -27,13 +28,20 @@ class _FakeDoc:
 
 
 def main():
-    fake_doc = _FakeDoc([
-        (_fake_item("title", "Q3 Regional Performance"), 0),
-        (_fake_item("section_header", "Revenue Overview"), 1),
-        (_fake_item("paragraph", "Revenue grew 12% quarter over quarter across all regions."), 2),
-        (_fake_item("table", "| Region | Revenue |\n|---|---|\n| APAC | $4.2M |"), 2),
-        (_fake_item("paragraph", "Table 1: APAC leads regional growth."), 2),
-    ])
+    fake_doc = _FakeDoc(
+        [
+            (_fake_item("title", "Q3 Regional Performance"), 0),
+            (_fake_item("section_header", "Revenue Overview"), 1),
+            (
+                _fake_item(
+                    "paragraph", "Revenue grew 12% quarter over quarter across all regions."
+                ),
+                2,
+            ),
+            (_fake_item("table", "| Region | Revenue |\n|---|---|\n| APAC | $4.2M |"), 2),
+            (_fake_item("paragraph", "Table 1: APAC leads regional growth."), 2),
+        ]
+    )
 
     segments = LayoutSegmenter().segment(fake_doc, doc_id="q3-report")
     print(f"Segments produced: {len(segments)}")

@@ -1,3 +1,5 @@
+# mypy: disable-error-code="untyped-decorator"
+# (the MCP SDK's @mcp.tool() decorator is untyped)
 """
 mcp/server.py  —  DOC-30
 ==========================
@@ -374,12 +376,15 @@ async def add_episode(
     title="Delete episode",
     description=(
         "Retract one ingested episode by UUID. Entities and facts that other episodes "
-        "also support are kept; only knowledge unique to this episode is removed."
+        "also support are kept; only knowledge unique to this episode is removed. "
+        "Pass the episode's region if known; otherwise each populated region is checked."
     ),
 )
-async def delete_episode(uuid: str) -> DeleteEpisodeResponse:
+async def delete_episode(uuid: str, region: str | None = None) -> DeleteEpisodeResponse:
     ctx = get_app_context()
-    return await handlers.delete_episode(ctx.graphiti, uuid=uuid)
+    return await handlers.delete_episode(
+        ctx.graphiti, uuid=uuid, region=region, known_regions=ctx.known_regions
+    )
 
 
 @mcp.tool(
@@ -578,7 +583,6 @@ async def trace_fact_history(
         region=region,
         known_regions=ctx.known_regions,
     )
-
 
 
 # ---------------------------------------------------------------------------

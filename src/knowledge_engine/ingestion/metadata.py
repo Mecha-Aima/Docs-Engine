@@ -12,21 +12,22 @@ wraps each one into an Episode: the exact shape Graphiti expects to ingest.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Dict, Optional, Union
+from typing import Any
 
 from pydantic import BaseModel, Field
 
 from knowledge_engine.ingestion.segmentation.chunker import Segment
 
 
-class GLAGLStage(str, Enum):
+class GLAGLStage(str, Enum):  # noqa: UP042 -- keeps str() output unchanged
     """
     Ground Layer / Above-Ground Layer — the temporal/versioning concept
     used by graph/temporal.py to decide what supersedes what.
     """
-    GL = "GL"    # baseline / ground-truth layer
+
+    GL = "GL"  # baseline / ground-truth layer
     AGL = "AGL"  # above-ground layer — newer, provisional or superseding fact
     FINAL = "FINAL"
     DRAFT = "DRAFT"
@@ -37,14 +38,14 @@ class GLAGLStage(str, Enum):
 class MetadataTag:
     source_doc: str
     region: str = "GLOBAL"
-    gl_agl_stage: Optional[Union[GLAGLStage, str]] = None
-    source_context: Optional[dict[str, str]] = None
-    timestamp: Optional[str] = None
-    extra: Optional[dict[str, Any]] = None
+    gl_agl_stage: GLAGLStage | str | None = None
+    source_context: dict[str, str] | None = None
+    timestamp: str | None = None
+    extra: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not self.timestamp:
-            self.timestamp = datetime.now(timezone.utc).isoformat()
+            self.timestamp = datetime.now(UTC).isoformat()
         if self.extra is None:
             self.extra = {}
         if self.source_context is not None:
@@ -97,13 +98,13 @@ class Episode:
     episode_id: str
     segment_id: str
     segment_type: str
-    content: str            # the raw segment text/table-markdown/figure caption
-    blurb: str               # contextual 1-2 sentence summary — see blurbs/
+    content: str  # the raw segment text/table-markdown/figure caption
+    blurb: str  # contextual 1-2 sentence summary — see blurbs/
     metadata: MetadataTag
-    caption_ids: list        # ids of caption episodes attached to this one, if any
-    footnote_refs: list      # ids of footnote episodes this one cites, if any
+    caption_ids: list[Any]  # ids of caption episodes attached to this one, if any
+    footnote_refs: list[Any]  # ids of footnote episodes this one cites, if any
 
-    def to_graphiti_payload(self) -> dict:
+    def to_graphiti_payload(self) -> dict[str, Any]:
         """
         Shape this into whatever `add_episode()` on Graphiti's client expects.
         """
@@ -139,10 +140,10 @@ def build_episode(
     source_doc: str,
     blurb: str,
     region: str = "GLOBAL",
-    gl_agl_stage: Optional[Union[GLAGLStage, str]] = None,
-    source_context: Optional[dict[str, str]] = None,
-    timestamp: Optional[str] = None,
-    extra: Optional[dict[str, Any]] = None,
+    gl_agl_stage: GLAGLStage | str | None = None,
+    source_context: dict[str, str] | None = None,
+    timestamp: str | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> Episode:
     """Wrap one Segment + its blurb into a metadata-tagged Episode."""
     tag = MetadataTag(
@@ -150,7 +151,7 @@ def build_episode(
         gl_agl_stage=gl_agl_stage,
         source_context=source_context,
         source_doc=source_doc,
-        timestamp=timestamp or datetime.now(timezone.utc).isoformat(),
+        timestamp=timestamp or datetime.now(UTC).isoformat(),
         extra=extra or {},
     )
     tag.validate()
@@ -171,11 +172,11 @@ def build_episodes(
     segments: list[Segment],
     *,
     source_doc: str,
-    blurbs_by_segment_id: dict,
+    blurbs_by_segment_id: dict[str, Any],
     region: str = "GLOBAL",
-    gl_agl_stage: Optional[Union[GLAGLStage, str]] = None,
-    source_context: Optional[dict[str, str]] = None,
-    extra: Optional[dict[str, Any]] = None,
+    gl_agl_stage: GLAGLStage | str | None = None,
+    source_context: dict[str, str] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> list[Episode]:
     """Batch version — one blurb per segment_id, produced by blurbs/blurb_generator.py."""
     episodes = []
@@ -199,19 +200,28 @@ class GraphitiMetadata(BaseModel):
     """
     Represents the metadata schema required for Graphiti add_episode() submission.
     """
-    group_id: str = Field("GLOBAL", description="The region code identifying the Graphiti group_id.")
-    lifecycle_stage: Optional[str] = Field(None, description="Lifecycle stage or version tag of the document.")
-    source_context: Optional[dict[str, str]] = Field(None, description="Extensible source metadata tags.")
+
+    group_id: str = Field(
+        "GLOBAL", description="The region code identifying the Graphiti group_id."
+    )
+    lifecycle_stage: str | None = Field(
+        None, description="Lifecycle stage or version tag of the document."
+    )
+    source_context: dict[str, str] | None = Field(
+        None, description="Extensible source metadata tags."
+    )
     source_path: str = Field(..., description="Path or identifier of the source document.")
     file_hash: str = Field(..., description="SHA-256 integrity hash of the document.")
     timestamp: str = Field(..., description="ISO 8601 timestamp of document intake.")
-    extra: dict[str, Any] = Field(default_factory=dict, description="Additional enterprise metadata tags.")
+    extra: dict[str, Any] = Field(
+        default_factory=dict, description="Additional enterprise metadata tags."
+    )
 
-    def to_graphiti_metadata(self) -> Dict[str, Any]:
+    def to_graphiti_metadata(self) -> dict[str, Any]:
         """
         Exports the schema as a plain dictionary for add_episode() metadata payload.
         """
-        data: Dict[str, Any] = {
+        data: dict[str, Any] = {
             "group_id": self.group_id,
             "source_path": self.source_path,
             "file_hash": self.file_hash,

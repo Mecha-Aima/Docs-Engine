@@ -42,9 +42,7 @@ def test_uniform_weights_match_graphiti_rrf_scores() -> None:
     graph = ["e", "c"]
 
     theirs_uuids, theirs_scores = graphiti_rrf([lexical, semantic, graph])
-    ours = weighted_rrf(
-        {Signal.LEXICAL: lexical, Signal.SEMANTIC: semantic, Signal.GRAPH: graph}
-    )
+    ours = weighted_rrf({Signal.LEXICAL: lexical, Signal.SEMANTIC: semantic, Signal.GRAPH: graph})
 
     theirs = dict(zip(theirs_uuids, theirs_scores, strict=True))
     assert {r.uuid for r in ours} == set(theirs)

@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter, SegmentType
 from knowledge_engine.ingestion.blurbs.blurb_generator import generate_blurbs_for_document
-from knowledge_engine.ingestion.metadata import build_episodes, GLAGLStage
+from knowledge_engine.ingestion.metadata import GLAGLStage, build_episodes
+from knowledge_engine.ingestion.segmentation.chunker import LayoutSegmenter, SegmentType
 
 
 def _fake_item(label, text, page_no=1):
@@ -32,27 +32,38 @@ class _FakeDoc:
 
 @pytest.fixture
 def fake_doc():
-    return _FakeDoc([
-        (_fake_item("title", "Q3 Regional Performance"), 0),
-        (_fake_item("section_header", "Revenue Overview"), 1),
-        (_fake_item("paragraph", "Revenue grew 12% quarter over quarter across all regions."), 2),
-        (_fake_item("table", "| Region | Revenue |\n|---|---|\n| APAC | $4.2M |"), 2),
-        (_fake_item("paragraph", "Table 1: APAC leads regional growth."), 2),
-    ])
+    return _FakeDoc(
+        [
+            (_fake_item("title", "Q3 Regional Performance"), 0),
+            (_fake_item("section_header", "Revenue Overview"), 1),
+            (
+                _fake_item(
+                    "paragraph", "Revenue grew 12% quarter over quarter across all regions."
+                ),
+                2,
+            ),
+            (_fake_item("table", "| Region | Revenue |\n|---|---|\n| APAC | $4.2M |"), 2),
+            (_fake_item("paragraph", "Table 1: APAC leads regional growth."), 2),
+        ]
+    )
 
 
 @pytest.fixture
 def fake_doc_with_figure():
-    return _FakeDoc([
-        (_fake_item("title", "Q3 Regional Performance"), 0),
-        (_fake_item("picture", ""), 1),
-        (_fake_item("paragraph", "Figure 1: APAC revenue trend line."), 1),
-    ])
+    return _FakeDoc(
+        [
+            (_fake_item("title", "Q3 Regional Performance"), 0),
+            (_fake_item("picture", ""), 1),
+            (_fake_item("paragraph", "Figure 1: APAC revenue trend line."), 1),
+        ]
+    )
 
 
 def _fake_item_with_captions(label, text, captions, page_no=1):
     """A fake Docling item that carries a native .captions reference list."""
-    return SimpleNamespace(label=label, text=text, captions=captions, prov=[SimpleNamespace(page_no=page_no)])
+    return SimpleNamespace(
+        label=label, text=text, captions=captions, prov=[SimpleNamespace(page_no=page_no)]
+    )
 
 
 @pytest.fixture
@@ -66,45 +77,58 @@ def fake_doc_native_caption():
     )
     # The caption item is part of the document's items (as in real Docling),
     # and the table's .captions list references it.
-    return _FakeDoc([
-        (_fake_item("title", "Q3 Report"), 0),
-        (table_item, 1),
-        (caption_item, 1),
-    ])
+    return _FakeDoc(
+        [
+            (_fake_item("title", "Q3 Report"), 0),
+            (table_item, 1),
+            (caption_item, 1),
+        ]
+    )
 
 
 @pytest.fixture
 def fake_doc_exhibit_caption():
     """Table whose caption uses a broader marker ('Exhibit 1: ...')."""
-    return _FakeDoc([
-        (_fake_item("title", "Annual Report"), 0),
-        (_fake_item("table", "| Item | Value |\n|---|---|\n| A | 1 |"), 1),
-        (_fake_item("paragraph", "Exhibit 1: Consolidated financial statements."), 1),
-    ])
+    return _FakeDoc(
+        [
+            (_fake_item("title", "Annual Report"), 0),
+            (_fake_item("table", "| Item | Value |\n|---|---|\n| A | 1 |"), 1),
+            (_fake_item("paragraph", "Exhibit 1: Consolidated financial statements."), 1),
+        ]
+    )
 
 
 @pytest.fixture
 def fake_doc_no_caption():
     """Figure with no nearby caption text at all (embedded image)."""
-    return _FakeDoc([
-        (_fake_item("title", "Report"), 0),
-        (_fake_item("picture", ""), 1),
-        (_fake_item("paragraph", "Revenue grew across all regions in Q3."), 1),
-    ])
+    return _FakeDoc(
+        [
+            (_fake_item("title", "Report"), 0),
+            (_fake_item("picture", ""), 1),
+            (_fake_item("paragraph", "Revenue grew across all regions in Q3."), 1),
+        ]
+    )
 
 
 @pytest.fixture
 def fake_doc_fragmented_markdown():
     """Reproduces Docling's Markdown backend fragmenting one sentence into
     several TextItems (one per inline-format run: bold, hyperlink, etc.)."""
-    return _FakeDoc([
-        (_fake_item("title", "GitLab Handbook"), 0),
-        (_fake_item("paragraph", "The"), 1),
-        (_fake_item("paragraph", "GitLab Handbook"), 1),
-        (_fake_item("paragraph", "is the single source of truth for how we operate at GitLab..."), 1),
-        (_fake_item("paragraph", "value of transparency"), 1),
-        (_fake_item("paragraph", ", the GitLab Handbook is entirely open to the world..."), 1),
-    ])
+    return _FakeDoc(
+        [
+            (_fake_item("title", "GitLab Handbook"), 0),
+            (_fake_item("paragraph", "The"), 1),
+            (_fake_item("paragraph", "GitLab Handbook"), 1),
+            (
+                _fake_item(
+                    "paragraph", "is the single source of truth for how we operate at GitLab..."
+                ),
+                1,
+            ),
+            (_fake_item("paragraph", "value of transparency"), 1),
+            (_fake_item("paragraph", ", the GitLab Handbook is entirely open to the world..."), 1),
+        ]
+    )
 
 
 @pytest.fixture
@@ -113,6 +137,7 @@ def segments(fake_doc):
 
 
 # --- Segmentation (DOC-8) ---------------------------------------------------
+
 
 def test_segment_count(segments):
     assert len(segments) == 5
@@ -163,6 +188,7 @@ def test_order_index_preserves_reading_order(segments):
 
 # --- Caption-linking refinements (GAP 1) ------------------------------------
 
+
 def test_caption_linked_via_native_captions_reference(fake_doc_native_caption):
     """Docling's native .captions reference list should be honored."""
     segments = LayoutSegmenter().segment(fake_doc_native_caption, doc_id="native")
@@ -190,6 +216,7 @@ def test_no_caption_leaves_caption_ids_empty(fake_doc_no_caption):
 
 # --- Markdown fragmentation merge (GAP 2) -----------------------------------
 
+
 def test_fragmented_markdown_paragraphs_merged(fake_doc_fragmented_markdown):
     """Consecutive short same-level paragraphs without terminal punctuation merge into one."""
     segments = LayoutSegmenter().segment(fake_doc_fragmented_markdown, doc_id="gitlab")
@@ -210,6 +237,7 @@ def test_real_paragraph_boundary_not_merged(segments):
 
 
 # --- Metadata-tagged episodes (DOC-9 / DOC-10) ------------------------------
+
 
 def test_every_segment_becomes_an_episode(segments):
     blurbs = generate_blurbs_for_document(segments, doc_title="Q3 Regional Performance")
@@ -265,6 +293,8 @@ def test_graphiti_payload_shape(segments):
         blurbs_by_segment_id=blurbs,
     )
     payload = episodes[0].to_graphiti_payload()
-    assert {"name", "episode_body", "source", "group_id", "reference_time"}.issubset(set(payload.keys()))
+    assert {"name", "episode_body", "source", "group_id", "reference_time"}.issubset(
+        set(payload.keys())
+    )
     assert payload["group_id"] == "APAC"
     assert payload["episode_body"].startswith(episodes[0].blurb)

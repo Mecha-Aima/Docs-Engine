@@ -69,7 +69,7 @@ uv sync --extra mcp --extra graph  # if working on the MCP server
 ### 2. Configure environment
 
 ```bash
-cp infra/.env.example .env
+cp .env.example .env
 # Edit .env with your LLM API key and graph DB settings
 ```
 
@@ -86,6 +86,17 @@ docker compose -f infra/docker-compose.yml up -d falkordb
 ```bash
 uv run pytest tests/ -v
 ```
+
+### 5. Run the demo
+
+A small web app ingests a document, shows the extracted graph and answers questions over it. With an API key set in `.env`:
+
+```bash
+uv sync --extra graph --extra demo
+uv run python demo/app.py   # http://localhost:5000
+```
+
+See [`demo/README.md`](demo/README.md) for details.
 
 ---
 
@@ -173,19 +184,25 @@ Episode submission is deliberately **sequential**, not parallel, for the same re
 
 ---
 
-## Track Ownership
+## How it works
 
-| Epic | Folder | Tickets | Owner |
-|------|--------|---------|-------|
-| Ingestion | `src/knowledge_engine/ingestion/` | DOC-7 to DOC-13 | |
-| Graph/Mapping | `src/knowledge_engine/graph/` | DOC-14 to DOC-22 | |
-| Retrieval | `src/knowledge_engine/retrieval/` | DOC-23 to DOC-28 | |
-| MCP/Deployment | `src/knowledge_engine/mcp/` | DOC-29 to DOC-34 | |
+```text
+PDF / Markdown ──► Docling parse ──► layout segments ──► context blurbs ──► episodes
+                                                                (region, GL/AGL stage, provenance)
+                                                                       │
+                                                                       ▼
+                                          Graphiti on FalkorDB, one graph per region
+                                                                       │
+                     hybrid search + lifecycle filter + weighted RRF fusion + bounded traversal
+                                                                       │
+                                                                       ▼
+                                                      MCP server (15 tools)
+```
 
-**Shared file:** `src/knowledge_engine/config.py` is owned jointly by DOC-16 and DOC-32.
-Coordinate changes there — it is the highest merge-conflict risk in the whole repo.
-
----
+- **Ingestion** (`ingestion/`): Docling parses each document, `LayoutSegmenter` splits it into headings, paragraphs and tables, and an LLM (or a free heuristic) writes a short context blurb per segment. Each segment becomes a Graphiti episode tagged with its region, lifecycle stage (GL or AGL) and source document. Headings and boilerplate are skipped, and re-ingesting an unchanged file is a no-op.
+- **Graph** (`graph/`): a fixed schema of entity and edge types, entity resolution, and `apply_gl_agl_policy` for facts where the GL and AGL versions of a document disagree.
+- **Retrieval** (`retrieval/`): Graphiti hybrid search per region, a lifecycle filter, weighted reciprocal rank fusion across regions, and hop-limited graph traversal.
+- **MCP** (`mcp/`): tools to search facts and entities, ingest or delete documents, compare documents, explore topics and trace how a fact changed over time. Answers carry provenance back to the source document and segment.
 
 ## Dependency Notes
 
@@ -257,3 +274,12 @@ Seven tools: `search_facts`, `search_entities`, `get_entity`, `list_episodes`,
 `add_episode`, `delete_episode`, `graph_status`. Every fact comes back with its source
 document, region, and lifecycle stage. Full contract in
 [`docs/mcp-tool-contract.md`](docs/mcp-tool-contract.md).
+
+---
+
+## Known gaps
+
+- `graph/resolution.py` is built and tested but not yet called by the ingestion pipeline.
+- `eval/run_eval.py` scores retrieval offline with a hash embedder, which tests the plumbing and re-ranking, not embedding quality. The fusion weights in `retrieval/tuning/weights.yaml` have not been tuned against a real embedder.
+- Provenance identifies a document by file name, so two files with the same name in different folders collide.
+- CI does not run the tests that need a live FalkorDB, the Drive corpus or a spawned MCP server (`tests/integration/`).

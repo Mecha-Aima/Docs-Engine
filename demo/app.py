@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from flask import Flask, Response, jsonify, render_template, request
+from werkzeug.utils import secure_filename
 
 # Start a dedicated background event loop for the cached Graphiti client
 _shared_loop = asyncio.new_event_loop()
@@ -194,8 +195,9 @@ def api_upload():
 
     saved_paths = []
     for f in files:
-        if f.filename:
-            save_path = UPLOAD_DIR / f.filename
+        name = secure_filename(f.filename or "")
+        if name:
+            save_path = UPLOAD_DIR / name
             f.save(save_path)
             rel_path = str(save_path.relative_to(ROOT))
             saved_paths.append(rel_path)

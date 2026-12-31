@@ -360,6 +360,58 @@ async def _driver_for_region(graphiti: Any, region: str | None) -> Any:
     return clone
 
 
+async def _remove_episode(graphiti: Any, uuid: str, region: str | None) -> None:
+    """
+    `Graphiti.remove_episode` scoped to the episode's own region graph.
+
+    `remove_episode` reads and deletes through `graphiti.driver`, which on
+    FalkorDB is bound to whichever region was written last (module docstring),
+    so for any other region it raises NotFound and nothing is deleted. This
+    repeats its steps against the region's driver instead of rebinding the
+    shared client.
+    """
+    driver = await _driver_for_region(graphiti, region)
+    if driver is graphiti.driver:
+        await graphiti.remove_episode(uuid)
+        return
+
+    from graphiti_core.edges import Edge, EntityEdge
+    from graphiti_core.nodes import EpisodicNode, Node
+    from graphiti_core.search.search_utils import get_mentioned_nodes
+
+    episode = await EpisodicNode.get_by_uuid(driver, uuid)
+    edges = await EntityEdge.get_by_uuids(driver, episode.entity_edges)
+    edge_uuids = [e.uuid for e in edges if e.episodes and e.episodes[0] == episode.uuid]
+    node_uuids = []
+    for node in await get_mentioned_nodes(driver, [episode]):
+        records, _, _ = await driver.execute_query(
+            "MATCH (e:Episodic)-[:MENTIONS]->(n:Entity {uuid: $uuid}) RETURN count(*) AS episode_count",
+            uuid=node.uuid,
+            routing_="r",
+        )
+        if any(r["episode_count"] == 1 for r in records):
+            node_uuids.append(node.uuid)
+    await Edge.delete_by_uuids(driver, edge_uuids)
+    await Node.delete_by_uuids(driver, node_uuids)
+    await episode.delete(driver)
+
+
+async def _find_episode_region(
+    graphiti: Any, uuid: str, known_regions: Sequence[str] | None
+) -> str | None:
+    """On FalkorDB, return the region graph that holds episode `uuid` (None if not found)."""
+    if not known_regions or not _is_falkordb(graphiti.driver):
+        return None
+    from graphiti_core.nodes import EpisodicNode
+
+    for region in await prune_to_populated_regions(graphiti, known_regions):
+        driver = await _driver_for_region(graphiti, region)
+        with suppress(Exception):
+            await EpisodicNode.get_by_uuid(driver, uuid)
+            return region
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Provenance hydration
 # ---------------------------------------------------------------------------
@@ -834,7 +886,12 @@ async def add_episode(
         return AddEpisodeResponse(error=classify_exception(exc))
 
 
-async def delete_episode(graphiti: Any, uuid: str) -> DeleteEpisodeResponse:
+async def delete_episode(
+    graphiti: Any,
+    uuid: str,
+    region: str | None = None,
+    known_regions: Sequence[str] | None = None,
+) -> DeleteEpisodeResponse:
     """
     Remove an episode and the facts it alone produced.
 
@@ -848,7 +905,8 @@ async def delete_episode(graphiti: Any, uuid: str) -> DeleteEpisodeResponse:
         )
 
     try:
-        await graphiti.remove_episode(uuid)
+        region = region or await _find_episode_region(graphiti, uuid, known_regions)
+        await _remove_episode(graphiti, uuid, region)
         return DeleteEpisodeResponse(episode_uuid=uuid, deleted=True)
     except Exception as exc:  # noqa: BLE001
         if "notfound" in type(exc).__name__.lower():
@@ -997,22 +1055,22 @@ async def delete_document(
         target_regions = await prune_to_populated_regions(graphiti, target_regions)
         from graphiti_core.nodes import EpisodicNode
 
-        episodes_to_delete: list[str] = []
+        episodes_to_delete: list[tuple[str, str]] = []
         for reg in target_regions:
             driver = await _driver_for_region(graphiti, reg)
             eps = await EpisodicNode.get_by_group_ids(driver, [reg], limit=MAX_LIMIT)
             for ep in eps:
                 prov = decode_provenance(getattr(ep, "source_description", None))
-                if prov and (
-                    prov.source_document_id == doc_id or prov.source_filename == doc_id
-                ):
-                    episodes_to_delete.append(ep.uuid)
+                if prov and (prov.source_document_id == doc_id or prov.source_filename == doc_id):
+                    episodes_to_delete.append((ep.uuid, reg))
 
         deleted_count = 0
-        for ep_uuid in episodes_to_delete:
-            with suppress(Exception):
-                await graphiti.remove_episode(ep_uuid)
+        for ep_uuid, reg in episodes_to_delete:
+            try:
+                await _remove_episode(graphiti, ep_uuid, reg)
                 deleted_count += 1
+            except Exception:  # noqa: BLE001 - one bad episode shouldn't stop the rest
+                logger.warning("Could not delete episode %s in %s", ep_uuid, reg, exc_info=True)
 
         return DeleteDocumentResponse(
             source_document_id=doc_id,
@@ -1148,9 +1206,10 @@ async def get_entity_subgraph(
             for curr_uuid in current_frontier:
                 edges = await EntityEdge.get_by_node_uuid(driver, curr_uuid)
                 for edge in edges:
-                    if not include_superseded:
-                        if getattr(edge, "invalid_at", None) or getattr(edge, "expired_at", None):
-                            continue
+                    if not include_superseded and (
+                        getattr(edge, "invalid_at", None) or getattr(edge, "expired_at", None)
+                    ):
+                        continue
                     visited_edges[edge.uuid] = edge
                     target_uuid = (
                         edge.target_node_uuid
@@ -1464,4 +1523,3 @@ async def trace_fact_history(
     except Exception as exc:  # noqa: BLE001
         log_failure("trace_fact_history", exc)
         return TraceFactHistoryResponse(entity_uuid=entity_uuid, error=classify_exception(exc))
-

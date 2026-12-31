@@ -89,6 +89,15 @@ mcp = [
 ]
 
 # ---------------------------------------------------------------------------
+# demo — the Flask ingestion/search demo in demo/ (needs the graph extra too)
+# Install: uv sync --extra graph --extra demo
+# ---------------------------------------------------------------------------
+demo = [
+    "flask>=3.0.0",
+    "python-dotenv>=1.0.0",
+]
+
+# ---------------------------------------------------------------------------
 # all — install everything at once (useful for CI and full-stack developers)
 # Install: uv sync --all-extras
 # ---------------------------------------------------------------------------

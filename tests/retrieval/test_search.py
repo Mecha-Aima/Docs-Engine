@@ -21,10 +21,9 @@ Key behaviours under test:
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from graphiti_core.search.search_config import EdgeSearchMethod
 
-from graphiti_core.search.search_config import EdgeSearchMethod, NodeSearchMethod
 from knowledge_engine.retrieval.search import KnowledgeSearcher, SearchResult
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -46,8 +45,9 @@ def _make_results(edges: list, scores: list | None = None):
     return r
 
 
-def _make_edge(fact: str = "test fact", group_id: str = "AU", uuid: str = "uuid-1",
-               attrs: dict | None = None):
+def _make_edge(
+    fact: str = "test fact", group_id: str = "AU", uuid: str = "uuid-1", attrs: dict | None = None
+):
     e = MagicMock()
     e.fact = fact
     e.group_id = group_id
@@ -160,7 +160,11 @@ async def test_search_result_fields(mock_graphiti):
         fact="Battery capacity is 75 kWh",
         group_id="AU",
         uuid="edge-1",
-        attrs={"source_document_id": "DOC-BATT-AU-2024", "lifecycle_stage": "GL", "page_range": [4, 5]},
+        attrs={
+            "source_document_id": "DOC-BATT-AU-2024",
+            "lifecycle_stage": "GL",
+            "page_range": [4, 5],
+        },
     )
     mock_graphiti.search_.return_value = _make_results([edge])
 
@@ -177,6 +181,7 @@ async def test_search_result_fields(mock_graphiti):
 @pytest.mark.asyncio
 async def test_search_no_region_searches_all_known_regions(mock_graphiti, monkeypatch):
     """DOC-24: region=None searches all known regions simultaneously."""
+
     class MockSettings:
         known_regions = ["AU", "MY", "UK", "IN"]
 
@@ -202,6 +207,7 @@ async def test_search_cross_region_fallback(mock_graphiti, monkeypatch):
     DOC-24: when a region-scoped search returns no results, the searcher
     retries across all known regions and marks results as cross-region.
     """
+
     class MockSettings:
         known_regions = ["AU", "MY", "UK", "IN"]
 
@@ -239,12 +245,14 @@ async def test_search_alias_expansion_in_lexical_call(mock_graphiti, monkeypatch
     DOC-38: the lexical (BM25) call receives the alias-expanded query.
     The semantic call receives the original query unchanged.
     """
+
     class MockSettings:
         known_regions = ["AU"]
 
     monkeypatch.setattr("knowledge_engine.config.get_settings", lambda: MockSettings())
 
     from knowledge_engine.graph.resolution import AliasRegistry
+
     mock_registry = AliasRegistry({"obstacle detection": "proximity_sensor_capability"})
     monkeypatch.setattr(
         "knowledge_engine.graph.resolution.AliasRegistry.load_from_yaml",
