@@ -76,11 +76,13 @@ def build_local_openai_generic_client(*, config: Any, structured_output_mode: st
         ) -> dict[str, Any]:
             bounded_max_tokens = min(max_tokens, LOCAL_MAX_TOKENS)
             last_error: Exception | None = None
+            # Retry on a copy so the caller's messages are never mutated.
+            attempt_messages = list(messages)
 
             for attempt in range(LOCAL_MAX_ATTEMPTS):
                 try:
                     return await super()._generate_response(
-                        messages, response_model, bounded_max_tokens, model_size
+                        attempt_messages, response_model, bounded_max_tokens, model_size
                     )
                 except (json.JSONDecodeError, EmptyResponseError) as exc:
                     last_error = exc
@@ -93,10 +95,13 @@ def build_local_openai_generic_client(*, config: Any, structured_output_mode: st
                         exc,
                     )
                     if attempt < LOCAL_MAX_ATTEMPTS - 1 and messages:
-                        messages[-1].content += (
-                            "\n\nIMPORTANT: your previous response was malformed or too "
-                            "long. Respond with ONLY the required JSON object, as "
-                            "concisely as possible, and do not repeat yourself."
+                        attempt_messages[-1] = messages[-1].model_copy(
+                            update={
+                                "content": messages[-1].content
+                                + "\n\nIMPORTANT: your previous response was malformed or too "
+                                "long. Respond with ONLY the required JSON object, as "
+                                "concisely as possible, and do not repeat yourself."
+                            }
                         )
 
             raise RuntimeError(

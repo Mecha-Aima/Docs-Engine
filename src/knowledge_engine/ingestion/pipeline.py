@@ -42,6 +42,18 @@ logger = logging.getLogger(__name__)
 # Cache of ingested document SHA256 hashes to prevent redundant processing (DOC-12)
 _INGESTED_HASH_CACHE: set[str] = set()
 
+# One graph write at a time per event loop. On FalkorDB, Graphiti.add_episode()
+# rebinds the shared client's driver to the episode's region graph, so two
+# documents submitting concurrently (add_corpus, or two demo uploads) could
+# write one region's episodes into the other's graph. Parsing and blurbs still
+# run in parallel; only the submission loop is serialised.
+_SUBMIT_LOCKS: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
+
+
+def _submit_lock() -> asyncio.Lock:
+    """The submission lock for the running event loop."""
+    return _SUBMIT_LOCKS.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+
 # Cache schema lookups (DOC-OPT-INGEST)
 _ENTITY_TYPES_CACHE = None
 _EDGE_TYPES_CACHE = None
@@ -316,63 +328,64 @@ async def add_document(
         # aren't as failure-free as a hosted API.
         total_to_submit = len(graph_episodes)
         _report("submit", "running", f"Submitting 0/{total_to_submit} episodes...")
-        for idx, ep in enumerate(graph_episodes, start=1):
-            print(
-                f"[Ingestion] Submitting episode {idx}/{total_to_submit}: {ep.episode_id} "
-                f"(this calls the LLM for entity/edge extraction + dedup, real local models can "
-                f"take several seconds to a minute per episode)...",
-                flush=True,
-            )
-            _report(
-                "submit",
-                "running",
-                f"Extracting entities & relationships — episode {idx}/{total_to_submit}"
-                + (f" ({len(submission_errors)} failed)" if submission_errors else ""),
-            )
-            episode_start = time.monotonic()
-            try:
-                ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
-                ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
-
-                stage_val = ep.metadata.gl_agl_stage
-
-                prov_rec = Provenance(
-                    source_document_id=path.name,
-                    source_filename=path.name,
-                    region=getattr(ep.metadata, "region", None) or final_region,
-                    lifecycle_stage=stage_val,
-                    source_context=ep.metadata.source_context or final_source_context,
-                    section_path=str(getattr(ep.metadata, "section_path", "") or ""),
-                    page_start=getattr(ep.metadata, "page_number", None),
-                    page_end=getattr(ep.metadata, "page_number", None),
-                    content_type=str(getattr(ep, "segment_type", "paragraph") or "paragraph"),
-                )
-
-                await client.add_episode(
-                    name=ep.episode_id,
-                    episode_body=f"{ep.blurb}\n\n{ep.content}".strip(),
-                    source=ep_type,
-                    source_description=encode_provenance(prov_rec),
-                    group_id=ep.metadata.region or final_region,
-                    reference_time=ref_time,
-                    entity_types=entity_types,
-                    edge_types=edge_types,
-                    edge_type_map=edge_type_map,
-                )
-                elapsed = time.monotonic() - episode_start
+        async with _submit_lock():
+            for idx, ep in enumerate(graph_episodes, start=1):
                 print(
-                    f"[Ingestion] Episode {idx}/{total_to_submit} done in {elapsed:.1f}s: {ep.episode_id}",
+                    f"[Ingestion] Submitting episode {idx}/{total_to_submit}: {ep.episode_id} "
+                    f"(this calls the LLM for entity/edge extraction + dedup, real local models can "
+                    f"take several seconds to a minute per episode)...",
                     flush=True,
                 )
-            except Exception as e:
-                elapsed = time.monotonic() - episode_start
-                error_header = (
-                    f"[Ingestion][ERROR] Failed to submit episode '{ep.episode_id}' "
-                    f"({idx}/{total_to_submit}, after {elapsed:.1f}s)"
+                _report(
+                    "submit",
+                    "running",
+                    f"Extracting entities & relationships — episode {idx}/{total_to_submit}"
+                    + (f" ({len(submission_errors)} failed)" if submission_errors else ""),
                 )
-                logger.exception(error_header)
-                _print_full_error(error_header, e)
-                submission_errors.append(f"{ep.episode_id}: {e}")
+                episode_start = time.monotonic()
+                try:
+                    ref_time_str = ep.metadata.timestamp or datetime.now(UTC).isoformat()
+                    ref_time = datetime.fromisoformat(ref_time_str.replace("Z", "+00:00"))
+
+                    stage_val = ep.metadata.gl_agl_stage
+
+                    prov_rec = Provenance(
+                        source_document_id=path.name,
+                        source_filename=path.name,
+                        region=getattr(ep.metadata, "region", None) or final_region,
+                        lifecycle_stage=stage_val,
+                        source_context=ep.metadata.source_context or final_source_context,
+                        section_path=str(getattr(ep.metadata, "section_path", "") or ""),
+                        page_start=getattr(ep.metadata, "page_number", None),
+                        page_end=getattr(ep.metadata, "page_number", None),
+                        content_type=str(getattr(ep, "segment_type", "paragraph") or "paragraph"),
+                    )
+
+                    await client.add_episode(
+                        name=ep.episode_id,
+                        episode_body=f"{ep.blurb}\n\n{ep.content}".strip(),
+                        source=ep_type,
+                        source_description=encode_provenance(prov_rec),
+                        group_id=ep.metadata.region or final_region,
+                        reference_time=ref_time,
+                        entity_types=entity_types,
+                        edge_types=edge_types,
+                        edge_type_map=edge_type_map,
+                    )
+                    elapsed = time.monotonic() - episode_start
+                    print(
+                        f"[Ingestion] Episode {idx}/{total_to_submit} done in {elapsed:.1f}s: {ep.episode_id}",
+                        flush=True,
+                    )
+                except Exception as e:
+                    elapsed = time.monotonic() - episode_start
+                    error_header = (
+                        f"[Ingestion][ERROR] Failed to submit episode '{ep.episode_id}' "
+                        f"({idx}/{total_to_submit}, after {elapsed:.1f}s)"
+                    )
+                    logger.exception(error_header)
+                    _print_full_error(error_header, e)
+                    submission_errors.append(f"{ep.episode_id}: {e}")
 
         if submission_errors:
             # Deliberately not fatal: raising here used to discard the whole

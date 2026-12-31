@@ -6,7 +6,7 @@ This directory contains a lightweight, interactive web application designed to h
 
 The demo allows you to submit documents (e.g., Markdown or PDF files), run them through the actual parsing, segmentation, and LLM blurb-generation pipeline, and visualize the extracted knowledge chunks dynamically. 
 
-To ensure the demo runs quickly and without requiring a live Neo4j/FalkorDB instance, it intercepts the final submission step using a `FakeGraphitiClient`. This allows you to validate the pipeline's logic and the LLM's outputs without incurring the heavy extraction costs or setup requirements of a full graph database.
+It runs the real pipeline end to end: documents are written to a local FalkorDB, the graph view reads back the entities and facts the LLM extracted, and the search box queries that graph (GraphRAG or plain RAG mode) and writes a grounded answer.
 
 ## Files in this Directory
 
@@ -21,21 +21,30 @@ To ensure the demo runs quickly and without requiring a live Neo4j/FalkorDB inst
 
 ## How to Run
 
-1. **Configure Environment Variables**
-   Ensure your `.env` file at the root of the repository is properly configured with your desired LLM credentials (e.g., `LLM_PROVIDER`, `LLM_API_KEY`, etc.).
+You need Docker, [uv](https://docs.astral.sh/uv/) and an API key. One [OpenRouter](https://openrouter.ai/) key covers both the LLM and the embeddings.
 
-2. **Start the Server**
-   From the root of the repository, run the following command:
+1. **Install** (from the repository root; Docling pulls in PyTorch, so the first sync is large):
    ```bash
-   python demo/app.py
+   uv sync --extra graph --extra demo
    ```
 
-3. **Open the UI**
-   Open your web browser and navigate to:
-   [http://localhost:5000](http://localhost:5000)
+2. **Configure**:
+   ```bash
+   cp .env.example .env
+   ```
+   Set `LLM_API_KEY` in `.env`. The defaults use OpenRouter for both chat (`LLM_MODEL=openai/gpt-4o-mini`) and embeddings; `EMBEDDING_API_KEY` can stay unset to reuse the same key. Any provider listed in `.env.example` works the same way.
 
-4. **Test the Pipeline**
-   - Click on the primary text input field at the top of the UI.
-   - Enter the path to a local document (e.g., `tests/test_docs/_index.md`).
-   - Click **Run Pipeline →**.
-   - Watch the live logs as the document is parsed, segmented, and processed by the LLM, and then explore the interactive graph of generated blurbs!
+3. **Start FalkorDB** (the app also tries this itself if the database isn't reachable):
+   ```bash
+   docker compose -f infra/docker-compose.yml up -d falkordb
+   ```
+
+4. **Run the server**:
+   ```bash
+   uv run python demo/app.py
+   ```
+   Then open [http://localhost:5000](http://localhost:5000).
+
+5. **Try it**: pick the sample document (`tests/test_docs/_index.md`) or upload your own `.md`, `.pdf`, `.docx` or `.txt`, click **Run Pipeline →**, watch each stage, then explore the graph and ask questions in the search panel.
+
+Each run uses one LLM call per document segment for extraction, so a long PDF takes a while and costs accordingly. Uploads are saved under `demo/uploads/` (git-ignored). Re-running the same file adds its episodes again, because the demo forces re-ingestion.

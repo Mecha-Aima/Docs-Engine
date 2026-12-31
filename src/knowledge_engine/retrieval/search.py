@@ -420,10 +420,12 @@ class KnowledgeSearcher:
         edge_map: dict[str, object] = {**sem_map, **lex_map}
 
         # --- DOC-39: weighted RRF fusion (DOC-25 weights: lexical > semantic) ---
+        # With a lifecycle filter, cap only after filtering, or matching results
+        # ranked below max_results would be cut before the filter sees them.
         fused = weighted_rrf(
             {Signal.LEXICAL: lex_uuids, Signal.SEMANTIC: sem_uuids},
             weights=self._weights,
-            limit=max_results,
+            limit=None if lifecycle_stage else max_results,
         )
 
         # --- Map fused UUIDs back to SearchResult objects ---
@@ -438,5 +440,6 @@ class KnowledgeSearcher:
         if lifecycle_stage:
             target_stage = lifecycle_stage.strip().upper()
             results = [r for r in results if r.lifecycle_stage and r.lifecycle_stage.upper() == target_stage]
+            results = results[:max_results] if max_results else results
 
         return results

@@ -69,7 +69,7 @@ uv sync --extra mcp --extra graph  # if working on the MCP server
 ### 2. Configure environment
 
 ```bash
-cp infra/.env.example .env
+cp .env.example .env
 # Edit .env with your LLM API key and graph DB settings
 ```
 
@@ -86,6 +86,17 @@ docker compose -f infra/docker-compose.yml up -d falkordb
 ```bash
 uv run pytest tests/ -v
 ```
+
+### 5. Run the demo
+
+A small web app ingests a document, shows the extracted graph and answers questions over it. With an API key set in `.env`:
+
+```bash
+uv sync --extra graph --extra demo
+uv run python demo/app.py   # http://localhost:5000
+```
+
+See [`demo/README.md`](demo/README.md) for details.
 
 ---
 

@@ -2,7 +2,7 @@ import hashlib
 import datetime
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, List, Optional, Union
 from pydantic import BaseModel, Field
 
 from knowledge_engine.ingestion.metadata import GraphitiMetadata

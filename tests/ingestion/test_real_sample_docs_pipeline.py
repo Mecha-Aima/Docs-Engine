@@ -12,6 +12,8 @@ from knowledge_engine.ingestion.pipeline import add_document, add_corpus
 
 SAMPLE_DOCS_DIR = Path(__file__).resolve().parents[2] / "docs" / "sample-docs" / "release_notes" / "tesla"
 
+pytestmark = pytest.mark.skipif(not SAMPLE_DOCS_DIR.exists(), reason="Tesla sample docs are not in the repo")
+
 
 @pytest.mark.asyncio
 async def test_real_manifest_scanning():
